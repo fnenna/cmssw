@@ -55,6 +55,11 @@ void MuonSeedPtExtractor::init(const edm::ParameterSet& par) {
   // Single segments (GE0): dPhi between the first and the last layer, optional
   if (par.existsAs<std::vector<double> >("SME_GE0"))
     fillParametersForCombo("SME_GE0", par);
+  // GE0: smallest |dPhi| used in the pT estimate (below it the bending is not measured, so the pT
+  // is capped at about A(eta)/GE0MinDeltaPhi) and the dPhi resolution added to the pT error
+  theGE0MinDeltaPhi = par.existsAs<double>("GE0MinDeltaPhi") ? par.getParameter<double>("GE0MinDeltaPhi") : 3.0e-4;
+  theGE0DeltaPhiResolution =
+      par.existsAs<double>("GE0DeltaPhiResolution") ? par.getParameter<double>("GE0DeltaPhiResolution") : 3.0e-4;
 
   // Single segments (DT)
   fillParametersForCombo("SMB_10", par);
@@ -250,11 +255,13 @@ std::vector<double> MuonSeedPtExtractor::pT_extract(
     } else if (innerHit->isGEM()) {
       // GE0 (ME0): as for a pair of stations, dPhi between the first and the last layer of the
       // segment fit (GEMSegment::deltaPhi, opposite sign to the charge), parameterization SME_GE0.
-      // Without SME_GE0 in the configuration: psi with the ME1/1 parameterization
+      // Without SME_GE0 in the configuration: psi with the ME1/1 parameterization.
+      // |dPhi| is floored at GE0MinDeltaPhi (the dPhi resolution): a segment with all its hits on
+      // the same strip has dPhi = 0, which would give an arbitrarily large pT
       const GEMSegment* ge0Segment = dynamic_cast<const GEMSegment*>(innerHit->hit());
       if (ge0Segment && theParametersForCombo.count("SME_GE0")) {
         const double ge0dPhi = ge0Segment->deltaPhi();
-        dPhi = std::max(std::abs(ge0dPhi), 1.0e-6);
+        dPhi = std::max(std::abs(ge0dPhi), theGE0MinDeltaPhi);
         sign = (ge0dPhi > 0.) ? -1 : 1;
         combination = "SME_GE0";
       } else {
@@ -331,6 +338,12 @@ std::vector<double> MuonSeedPtExtractor::pT_extract(
       if (singleSegment) {
         pTestimate[0] = fabs(pTestimate[0]);
         pTestimate[1] = fabs(pTestimate[1]);
+      }
+      if (combination == "SME_GE0" && pTestimate[0] != 0.) {
+        // add the dPhi resolution in quadrature: sigma(pT)/pT >= 100% when |dPhi| is at the
+        // resolution, where also the charge (the sign of dPhi) is not measured
+        const double pt = std::abs(pTestimate[0]);
+        pTestimate[1] = pt * std::hypot(pTestimate[1] / pt, theGE0DeltaPhiResolution / dPhi);
       }
       pTestimate[0] *= double(sign);
     }

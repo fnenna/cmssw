@@ -49,5 +49,8 @@ private:
   ScalesMap theScalesForCombo;
   GlobalVector theBeamSpot;
   bool scaleDT_;
+  // GE0 single-segment seeds: smallest |dPhi| used in the pT estimate and dPhi resolution
+  double theGE0MinDeltaPhi;
+  double theGE0DeltaPhiResolution;
 };
 #endif

@@ -51,10 +51,25 @@ TrajectorySeed MuonSeedFromRecHits::createSeed(float ptmean, float sptmean, Cons
   AlgebraicVector t(4);
   AlgebraicSymMatrix mat(5, 0);
 
+  // GE0 single-segment seed (the only seeds made of a GEM segment): its momentum direction and
+  // q/p error are built differently below
+  const bool isGE0 = last->isGEM();
+
   // Fill the LocalTrajectoryParameters
   LocalPoint segPos = last->localPosition();
   GlobalVector mom = last->globalPosition() - GlobalPoint();
   GlobalVector polar(GlobalVector::Spherical(mom.theta(), last->globalDirection().phi(), 1.));
+  const LocalVector segDir = last->localDirection();
+  if (isGE0 && segDir.z() != 0.) {
+    // The phi of the GE0 segment direction is not usable: the segment measures the slope along
+    // the strips' measurement coordinate (local x, the bending), but not the radial one (local y,
+    // eta partitions of several cm and a few cm of lever arm: dy/dz is ~0 when all the hits are
+    // in one partition). Use the measured local dx/dz and take dy/dz from the direction pointing
+    // to the interaction point.
+    const LocalVector pointing = last->det()->toLocal(mom);
+    const LocalVector dir(segDir.x() / segDir.z() * pointing.z(), pointing.y(), pointing.z());
+    polar = last->det()->toGlobal(dir);
+  }
   polar *= fabs(ptmean) / polar.perp();
   LocalVector segDirFromPos = last->det()->toLocal(polar);
 
@@ -72,6 +87,10 @@ TrajectorySeed MuonSeedFromRecHits::createSeed(float ptmean, float sptmean, Cons
   mat = last->parametersError().similarityT(last->projectionMatrix());
 
   float p_err = sqr(sptmean / (ptmean * ptmean));
+  // The first state parameter is q/p, not q/pT: sigma(q/p) = sin(theta) * sigma(pT) / pT^2.
+  // Corrected for GE0 only (at |eta| ~ 2.6 the pT error would be inflated by ~cosh(eta) ~ 7)
+  if (isGE0)
+    p_err *= sqr(std::sin(polar.theta()));
   mat[0][0] = p_err;
 
   LocalTrajectoryError error(asSMatrix<5>(mat));
