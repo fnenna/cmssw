@@ -120,14 +120,18 @@ void PFTICLProducer::produce(edm::Event& evt, const edm::EventSetup& es) {
       candidate.setTrackRef(trackref);
       // Utilize PFMuonAlgo
       const int muId = PFMuonAlgo::muAssocToTrack(trackref, muons);
-      if (muId != -1) {
+      // Only a TICL muon candidate (pdgId 13) becomes a PF muon: the muon ID is done in
+      // TICLCandidateProducer, and a track its muon pass rejected must stay a hadron.
+      if (muId != -1 && part_type == reco::PFCandidate::mu) {
         const reco::MuonRef muonref = reco::MuonRef(muonH, muId);
-        // A TICL muon candidate takes the kinematics of the muon of its track.
-        const bool allowLoose = (part_type == reco::PFCandidate::mu);
-        if (allowLoose or (PFMuonAlgo::isMuon(muonref) and not(*muonH)[muId].isTrackerMuon()) or
-            (ticl_cand.tracksters().empty() and muonref.isNonnull() and muonref->isGlobalMuon())) {
-          // Redefine pfmuon candidate kinematics and add muonref
-          pfmu_->reconstructMuon(candidate, muonref, allowLoose);
+        // A TICL muon candidate takes the kinematics of the muon of its track. reconstructMuon()
+        // applies PFMuonAlgo::isMuon/isLooseMuon again and does nothing if they fail (e.g. a
+        // tracker muon matched only to ME0): the muon ID is already done in TICLCandidateProducer,
+        // so use the inner (TICL) track and attach the muon. MuonProducer needs the best-track
+        // type, which changeTrack() sets.
+        if (!pfmu_->reconstructMuon(candidate, muonref, /*allowLoose=*/true)) {
+          pfmu_->changeTrack(candidate, std::make_pair(muonref->innerTrack(), reco::Muon::InnerTrack));
+          candidate.setMuonRef(muonref);
         }
       }
     }

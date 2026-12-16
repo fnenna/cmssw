@@ -27,6 +27,14 @@
 <use name="TrackingTools/GeomPropagators"/>
 <use name="TrackingTools/Records"/>
 <use name="TrackingTools/TrajectoryState"/>
+<use name="TrackingTools/TrackFitters"/>
+<use name="TrackingTools/KalmanUpdators"/>
+<use name="DataFormats/TrajectorySeed"/>
+<use name="Geometry/CommonTopologies"/>
+<use name="DataFormats/GEMRecHit"/>
+<use name="DataFormats/MuonDetId"/>
+<use name="Geometry/GEMGeometry"/>
+<use name="PhysicsTools/ONNXRuntime"/>
 <library file="*.cc" name="RecoTICLInterpretationPlugins">
   <flags EDM_PLUGIN="1"/>
 </library>

@@ -6,27 +6,35 @@
 // interpretation would), but recognised as a muon and built from the track momentum,
 // with its MIP tracksters consumed so they do not resurface as neutral candidates.
 //
-// This is where the Muon-POG HGCAL muon identification belongs. For each candidate
-// track this algo:
-//   1. points/propagates the track into HGCAL and collects the layer clusters /
-//      tracksters in an (eta,phi) window around the trajectory;
-//   2. checks the trajectory does NOT coincide with an energetic trackster (a muon is
-//      MIP-like, not a shower) - the "not energetic" requirement;
-//   3. runs a neural network over the surrounding layer clusters to decide muon vs not
-//      (ONNX model, path configurable like the other TICL inference). The trained
-//      weights are a Muon-POG deliverable; until a model is provided the decision falls
-//      back to the rule-based MIP/not-energetic test so the algo is runnable.
-// A track accepted as a muon has its MIP tracksters masked (consumed) and is reported
-// so the producer builds a muon candidate from the track momentum.
+// Decision for each track the producer routes here (global muons for |eta| < 2.3,
+// tracker muons beyond):
+//   |eta| <  id_min_abs_eta: accepted (global muon);
+//   |eta| >= id_min_abs_eta:
+//     tracker muon with an ME0 chamber match and |eta| < me0id_max_abs_eta, when the ME0
+//     muon-ID BDT is configured (onnx_model_path):
+//       Loose  = HGCAL Kalman Filter track of the tracker track with >= kf_min_valid_hits
+//                valid hits;
+//       Medium / Tight = Loose and BDT score >= threshold (me0id_wp selects the one applied);
+//     otherwise: the rule-based MIP / not-energetic test.
+// A rejected track is reported with kMuonRejected (the producer routes it to the general
+// interpretation). An accepted muon consumes the tracksters around its trajectory only if
+// they are MIP-like; otherwise it is a track-only muon and the tracksters are left to the
+// general interpretation.
 
 #include "FWCore/Framework/interface/Frameworkfwd.h"
 #include "FWCore/Framework/interface/ESHandle.h"
 #include "FWCore/ParameterSet/interface/ConfigurationDescriptions.h"
+#include "FWCore/Utilities/interface/EDGetToken.h"
+#include "FWCore/Utilities/interface/ESGetToken.h"
 #include "RecoTICL/Interpretation/interface/TICLInterpretationAlgoBase.h"
+#include "DataFormats/MuonReco/interface/MuonFwd.h"
 #include "DataFormats/TrackReco/interface/Track.h"
+#include "Geometry/GEMGeometry/interface/GEMGeometry.h"
+#include "Geometry/Records/interface/MuonGeometryRecord.h"
 
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace cms::Ort {
   class ONNXRuntime;
@@ -53,9 +61,22 @@ namespace ticl {
 
     static void fillPSetDescription(edm::ParameterSetDescription &iDesc);
 
+    // Per-track muon-ID record of the last event, indexed like the input track collection
+    // (the producer stores it as ValueMaps on the tracks for analysis).
+    enum Category { kNotRouted = -1, kAcceptedLowEta = 0, kME0ID = 1, kMIPRule = 2 };
+    enum WP { kNoWP = -1, kFailLoose = 0, kLoose = 1, kMedium = 2, kTight = 3 };
+    struct MuonIDInfo {
+      std::vector<int> category;    // Category
+      std::vector<int> accepted;    // -1 not routed here, 0 rejected, 1 accepted as muon
+      std::vector<float> score;     // BDT muon probability; -1 if not evaluated
+      std::vector<int> wp;          // highest WP passed (WP); kNoWP if not an ME0 candidate
+      std::vector<int> kfNValidHits;  // valid HGCAL hits of the KF track; -1 if none / not ME0 candidate
+    };
+    const MuonIDInfo &muonIDInfo() const { return idInfo_; }
+
   private:
-    // NN muon score over the layer clusters around the trajectory. Falls back to the
-    // rule-based MIP/not-energetic decision when no ONNX model is configured.
+    // rule-based MIP / not-energetic test: a muon deposits a MIP, so the tracksters
+    // around its trajectory carry little energy
     bool isMuonLike(double nearbyEnergy, unsigned nNearbyTracksters) const;
 
     // (eta,phi) window used to collect tracksters around the track direction.
@@ -63,8 +84,23 @@ namespace ticl {
     // Max summed raw energy of the tracksters around the trajectory for a MIP-like
     // (muon) signature; above this the track points to a shower and is not a muon.
     const double mip_energy_max_;
-    // ONNX muon-ID model (empty -> rule-based fallback). Loaded via the global cache.
+    // The muon ID is applied only to the tracks with |eta| >= id_min_abs_eta_; below it the
+    // muons the producer routes here (global muons) are accepted as they are.
+    const double id_min_abs_eta_;
+
+    // ── ME0 muon ID (enabled when onnx_model_path_ is not empty) ──
     const std::string onnx_model_path_;
+    const double me0id_max_abs_eta_;   // ME0 candidates: |eta| < me0id_max_abs_eta_
+    const int kf_min_valid_hits_;      // Loose: valid HGCAL hits of the KF track
+    double me0id_threshold_;           // BDT threshold of the working point (-1: Loose only)
+    double me0id_medium_threshold_;    // used to fill the WP record, whatever WP is applied
+    double me0id_tight_threshold_;
+    MuonIDInfo idInfo_;
+    std::unique_ptr<cms::Ort::ONNXRuntime> onnx_;
+    edm::EDGetTokenT<reco::MuonCollection> muons_token_;
+    edm::EDGetTokenT<std::vector<reco::Track>> kf_tracks_token_;
+    edm::EDGetTokenT<std::vector<int>> kf_seed_ids_token_;
+    edm::ESGetToken<GEMGeometry, MuonGeometryRecord> gem_geom_token_;
 
     const HGCalDDDConstants *hgcons_;
     ticlgeom::Tools rhtools_;

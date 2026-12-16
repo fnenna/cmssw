@@ -87,6 +87,18 @@ allTrackToTruthBranchAssociators = cms.EDProducer(
 
 # Constituent-based: a vertex has no hits of its own, its truth is aggregated from the
 # tracks it is built from, which the track associator has already matched.
+# GEM segments (GE0 and GE1/1, GE2/1): shared rechits in the Muon channel of the hit index
+# (ported from the pre5 local version).
+allGEMSegmentToTruthBranchAssociators = cms.EDProducer(
+    "AllGEMSegmentToTruthBranchAssociatorsProducer",
+    recoCollections=cms.VInputTag(cms.InputTag("gemSegments")),
+    targetsSrc=cms.InputTag("truthBranchTargets", "selectedRoots"),
+    assignableTargetsSrc=cms.InputTag("truthBranchTargets", "assignableRoots"),
+    denominatorDetectors=cms.vstring("Muon"),
+    **_truthSources,
+    **_workingPointArgs,
+)
+
 allVertexToTruthBranchAssociators = cms.EDProducer(
     "AllVertexToTruthBranchAssociatorsProducer",
     recoCollections=_tags("vertices"),
@@ -204,6 +216,7 @@ truthGraphAssociatorsSequence = cms.Sequence(
     + truthBranchCandidateAssociators
     + truthBranchPFClusterEcalAssociators
     + truthBranchPFClusterHcalAssociators
+    + allGEMSegmentToTruthBranchAssociators
     + allVertexToTruthBranchAssociators
     + allSecondaryVertexToTruthBranchAssociators
 )

@@ -57,6 +57,36 @@
 #include "PhysicsTools/TruthInfo/interface/TruthLevels.h"
 #include "SimDataFormats/TruthInfo/interface/Graph.h"
 #include "SimDataFormats/TruthInfo/interface/LogicalGraphHitIndex.h"
+#include "DataFormats/GEMRecHit/interface/GEMSegment.h"
+#include "DataFormats/GEMRecHit/interface/GEMSegmentCollection.h"
+
+// GEMSegment -> its rechits (ported from the pre5 local RecoHitAdapters.h; declared here,
+// before the producer template, so that the qualified truth::recoHits call finds it, and
+// PhysicsTools/TruthInfo needs no checkout). One entry per strip of the cluster widened by
+// one strip on each side (the cell). Against a Muon channel keyed by eta partition (the
+// default of the hit index) only the DetId is compared, one run per rechit, so the extra
+// entries change nothing there; against one keyed by strip a rechit is shared with the
+// particles that fired a strip of its cluster or a neighbouring one. Sorted by (detId, cell).
+namespace truth {
+  inline std::vector<RecoHit> recoHits(GEMSegment const& segment) {
+    std::vector<RecoHit> hits;
+    for (auto const& hit : segment.specificRecHits()) {
+      const uint32_t detId = hit.geographicalId().rawId();
+      const int first = hit.firstClusterStrip();
+      for (int strip = std::max(first - 1, 0); strip <= first + hit.clusterSize(); ++strip) {
+        RecoHit h;
+        h.detId = detId;
+        h.fraction = 1.0f;
+        h.cell = static_cast<uint32_t>(strip);
+        hits.push_back(h);
+      }
+    }
+    std::sort(hits.begin(), hits.end(), [](RecoHit const& a, RecoHit const& b) {
+      return a.detId != b.detId ? a.detId < b.detId : a.cell < b.cell;
+    });
+    return hits;
+  }
+}  // namespace truth
 
 // The producer template below is a member of this namespace rather than of the anonymous
 // one, and it holds a VertexResolution. A type with internal linkage cannot be the type of
@@ -193,6 +223,28 @@ namespace {
     static constexpr const char* cfiName = "truthBranchCandidateAssociators";
   };
 
+  // A GEM segment owns its rechits, so it is matched directly like a track, on shared
+  // hits in the Muon channel.
+  template <>
+  struct TruthAssociationTraits<GEMSegment> {
+    static constexpr auto strategy = AssociationStrategy::HitBased;
+    using MapType = ticl::TICLAssociationMap<ticl::mapWithSharedEnergyAndScore>;
+    static constexpr truth::HitChannel channel = truth::HitChannel::Muon;
+    static constexpr auto metric = truth::BranchHitAssociator::Metric::SharedHits;
+    static constexpr const char* cfiName = "allGEMSegmentToTruthBranchAssociators";
+  };
+
+  // The event product holding the objects of a domain: a std::vector, except the GEM
+  // segments, stored as a RangeMap (no operator[], so they are read with a range-for).
+  template <typename RECO>
+  struct RecoCollection {
+    using type = std::vector<RECO>;
+  };
+  template <>
+  struct RecoCollection<GEMSegment> {
+    using type = GEMSegmentCollection;
+  };
+
   [[nodiscard]] inline std::optional<uint32_t> countingVertex(
       truth::Graph const& graph,
       uint32_t particleId,
@@ -265,7 +317,7 @@ private:
   mutable std::once_flag moduleKeyedWarned_;
   mutable std::once_flag placeholderVertexWarned_;
 
-  std::vector<std::pair<std::string, edm::EDGetTokenT<std::vector<RECO>>>> recoTokens_;
+  std::vector<std::pair<std::string, edm::EDGetTokenT<typename RecoCollection<RECO>::type>>> recoTokens_;
   // One warning per collection per job when none of its hits is in the configured
   // denominator scope, because every shared-energy fraction is then zero, which reads
   // like a reconstruction that matches nothing. A barrel trackster collection under an
@@ -377,7 +429,7 @@ AllRecoToTruthBranchAssociatorsProducer<RECO>::AllRecoToTruthBranchAssociatorsPr
     if (!tag.instance().empty()) {
       key += "_" + tag.instance();
     }
-    recoTokens_.emplace_back(key, consumes<std::vector<RECO>>(tag));
+    recoTokens_.emplace_back(key, consumes<typename RecoCollection<RECO>::type>(tag));
 
     if constexpr (ConstituentBasedDomain<RECO>) {
       // One constituent map per working point, in the same order as workingPoints_.
@@ -641,12 +693,14 @@ void AllRecoToTruthBranchAssociatorsProducer<RECO>::produce(edm::StreamID,
     std::vector<std::vector<truth::RecoHit>> recoHitsPerObject;
     if constexpr (!ConstituentBasedDomain<RECO>) {
       recoHitsPerObject.resize(nReco);
-      for (unsigned int i = 0; i < nReco; ++i) {
+      unsigned int i = 0;
+      for (auto const& object : collection) {
         if constexpr (LayerClusterBackedRecoHits<RECO>) {
-          recoHitsPerObject[i] = truth::recoHits(collection[i], *layerClusters);
+          recoHitsPerObject[i] = truth::recoHits(object, *layerClusters);
         } else {
-          recoHitsPerObject[i] = truth::recoHits(collection[i]);
+          recoHitsPerObject[i] = truth::recoHits(object);
         }
+        ++i;
       }
       if constexpr (Traits::metric == truth::BranchHitAssociator::Metric::SharedEnergy) {
         uint32_t seen = 0;
@@ -976,3 +1030,5 @@ using TruthBranchPFClusterAssociatorsProducer = AllRecoToTruthBranchAssociatorsP
 DEFINE_FWK_MODULE(TruthBranchPFClusterAssociatorsProducer);
 using TruthBranchCandidateAssociatorsProducer = AllRecoToTruthBranchAssociatorsProducer<TICLCandidate>;
 DEFINE_FWK_MODULE(TruthBranchCandidateAssociatorsProducer);
+using AllGEMSegmentToTruthBranchAssociatorsProducer = AllRecoToTruthBranchAssociatorsProducer<GEMSegment>;
+DEFINE_FWK_MODULE(AllGEMSegmentToTruthBranchAssociatorsProducer);
