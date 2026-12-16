@@ -1,0 +1,26 @@
+# index  model name  branch
+ 0  abs_dx_pull  me0_dx_pull
+ 1  abs_ddxdz_pull  me0_ddxdz_pull
+ 2  abs_ddphidz  me0_ddphidz
+ 3  abs_dy  me0_dy_local
+ 4  abs_ddydz  me0_ddydz_local
+ 5  me0_chi2_ndof  me0_chi2_ndof
+ 6  me0_n_hits  me0_n_hits
+ 7  me0_edge_x  me0_edge_x
+ 8  me0_edge_y  me0_edge_y
+ 9  tk_chi2_ndof  tk_chi2_ndof
+10  tk_n_lost_hits  tk_n_lost_hits
+11  ts_e_over_p  tsv_e_over_p
+12  ts_prob_muon  tsv_prob_muon
+13  ts_layer_e_rms_rel  tsv_layer_e_rms_rel
+14  ts_sigma_pca2  tsv_sigma_pca2
+15  ts_angle_pca_track  tsv_angle_pca_track
+16  ts_dR_axis_me0  tsv_dR_axis_me0
+17  ts_dR_last_lc_me0  tsv_dR_last_lc_me0
+18  kf_me0_dx_pull  kf_me0_dx_pull
+19  kf_me0_ddxdz_pull  kf_me0_ddxdz_pull
+20  kf_me0_dy_local  kf_me0_dy_local
+21  kf_me0_ddydz_local  kf_me0_ddydz_local
+22  kf_me0_rdphi_pull  kf_me0_rdphi_pull
+23  kf_me0_dR  kf_me0_dR
+24  kf_me0_dangle  kf_me0_dangle

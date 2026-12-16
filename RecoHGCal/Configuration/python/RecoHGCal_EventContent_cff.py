@@ -7,6 +7,11 @@ import FWCore.ParameterSet.Config as cms
 from RecoTICL.Configuration.ticlEventContent_cff import (
     TICL_AOD, TICL_RECO, TICL_FEVT, TICL_FEVTHLT)
 
+TICL_RECO.outputCommands.extend(['keep *_ticlRecHitTile_*_*', 'keep *_ticlTrackstersKalmanFilter_*_*'])
+# muon-ID record of the TICL muon pass (ValueMaps on generalTracks: category, accepted,
+# BDT score, WP, KF valid hits)
+for _ec in (TICL_AOD, TICL_RECO, TICL_FEVT):
+    _ec.outputCommands.append('keep *_ticlCandidate_muonID*_*')
 
 def customiseHGCalOnlyEventContent(process):
     def cleanOutputAndSet(outputModule, ticl_outputCommands):

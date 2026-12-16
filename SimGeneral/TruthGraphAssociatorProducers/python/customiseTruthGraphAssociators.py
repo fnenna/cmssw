@@ -102,6 +102,7 @@ def customiseTruthGraphAssociators(process):
                 "keep *_truthBranchCandidateAssociators_*_*",
                 "keep *_truthBranchPFClusterEcalAssociators_*_*",
                 "keep *_truthBranchPFClusterHcalAssociators_*_*",
+                "keep *_allGEMSegmentToTruthBranchAssociators_*_*",
                 "keep *_hltTrackToTruthBranchAssociators_*_*",
                 "keep *_hltVertexToTruthBranchAssociators_*_*",
                 "keep *_hltTruthBranchTracksterAssociators_*_*",

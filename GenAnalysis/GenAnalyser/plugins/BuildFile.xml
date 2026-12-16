@@ -1,0 +1,19 @@
+<use name="FWCore/Framework"/>
+<use name="FWCore/PluginManager"/>
+<use name="FWCore/ParameterSet"/>
+<use name="DataFormats/Common"/>
+<use name="DataFormats/GEMRecHit"/>
+<use name="DataFormats/HGCalReco"/>
+<use name="DataFormats/TrackReco"/>
+<use name="SimDataFormats/Associations"/>
+<use name="SimDataFormats/TruthInfo"/>
+<use name="PhysicsTools/TruthInfo"/>
+<use name="CommonTools/UtilAlgos"/>
+<use name="Geometry/GEMGeometry"/>
+<use name="Geometry/Records"/>
+<use name="RecoParticleFlow/PFProducer"/>
+<use name="DataFormats/MuonReco"/>
+<use name="root"/>
+<library file="TrackerMuonME0EfficiencyAnalyzer.cc" name="GenAnalysisGenAnalyserPlugins">
+  <flags EDM_PLUGIN="1"/>
+</library>

@@ -11,6 +11,7 @@ from RecoTICL.Configuration.CLUE3DEM_cff import *
 from RecoTICL.Configuration.CLUE3DHAD_cff import *
 from RecoTICL.Configuration.PRbyRecovery_cff import *
 from RecoTICL.Configuration.CLUE3DBarrel_cff import *
+from RecoTICL.Configuration.KalmanFilterStep_cff import *
 
 from RecoTICL.LayerClustering.ticlLayerTileProducer_cfi import ticlLayerTileProducer
 from RecoTICL.ParticleFlow.pfTICLProducer_cfi import pfTICLProducer as _pfTICLProducer
@@ -189,6 +190,27 @@ iterTICLTask = cms.Task(
 ticlLayerTileHFNose = ticlLayerTileProducer.clone(
     detector = 'HFNose'
 )
+
+# Add Kalman Filter
+from Configuration.ProcessModifiers.hgcal_ticl_kf_cff import hgcal_ticl_kf
+ticlRecHitTile = ticlLayerTileProducer.clone(
+    isLC = False
+)
+
+ticlRecHitTileTask = cms.Task(ticlRecHitTile)
+hgcal_ticl_kf.toModify(ticlIterationsTask, func=lambda x : x.add(ticlRecHitTileTask, ticlKalmanFilterStepTask))
+
+# ME0 muon ID (tracker muon + ME0 segment, |eta| >= 2.3) in the TICL muon interpretation:
+# Loose = KF track with >= 40 valid HGCAL hits, Medium/Tight = Loose + BDT. Needs the KF.
+from Configuration.ProcessModifiers.ticl_me0_muon_id_cff import ticl_me0_muon_id
+(hgcal_ticl_kf & ticl_me0_muon_id).toModify(ticlCandidate,
+    muonInterpretationDescPSet = dict(onnx_model_path = "RecoTICL/Interpretation/data/ME0MuonID/me0_bdt_v1.onnx"),
+    # a muon track rejected by the ID and with no trackster must still become a TICL
+    # (charged-hadron) candidate: the standard PF vetoes only the pfTICL tracks, and would
+    # otherwise rebuild it as a PF muon with PFMuonAlgo
+    rejectedMuonsAsChargedHadrons = True
+)
+
 ticlLayerTileHFNoseTask = cms.Task(ticlLayerTileHFNose)
 iterHFNoseTICLTask = cms.Task(
     ticlLayerTileHFNoseTask,
