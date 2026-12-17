@@ -25,6 +25,8 @@ _here = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() el
 options = VarParsing("analysis")
 options.register("gemStripTruth", 1, VarParsing.multiplicity.singleton, VarParsing.varType.int,
                  "GEM-segment truth keyed by strip (1) or by eta partition (0)")
+options.register("muonSegments", 1, VarParsing.multiplicity.singleton, VarParsing.varType.int,
+                 "also associate every DT / CSC / GEM segment (mseg* branches)")
 options.register("oldAnalyzer", 0, VarParsing.multiplicity.singleton, VarParsing.varType.int,
                  "also run TrackerMuonME0EfficiencyAnalyzer")
 options.register("recoContent", "none", VarParsing.multiplicity.singleton, VarParsing.varType.string,
@@ -67,6 +69,9 @@ SLIM_CONTENT = [
     "keep *_truthLogicalGraphProducer_*_*",
     "keep *_allTrackToTruthBranchAssociators_*_*",
     "keep *_allGEMSegmentToTruthBranchAssociators_*_*",
+    "keep *_dt4DSegments_*_*",
+    "keep *_cscSegments_*_*",
+    "keep *_allMuonSegmentToTruthBranchAssociators_*_*",
 ]
 if options.recoContent == "none":
     process.schedule.remove(process.FEVTDEBUGHLToutput_step)
@@ -76,7 +81,8 @@ else:
     raise ValueError("recoContent must be none or slim, not %r" % options.recoContent)
 
 from GenAnalysis.ME0Truth.me0Truth_cff import addME0Truth
-addME0Truth(process, "me0_truth.root", gemStripTruth=bool(options.gemStripTruth))
+addME0Truth(process, "me0_truth.root", gemStripTruth=bool(options.gemStripTruth),
+            muonSegments=bool(options.muonSegments))
 
 if options.oldAnalyzer:
     from GenAnalysis.GenAnalyser.trackerMuonME0Eff_cff import addTrackerMuonME0Eff

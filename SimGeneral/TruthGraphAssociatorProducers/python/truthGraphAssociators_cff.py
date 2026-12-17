@@ -107,6 +107,20 @@ allGEMSegmentToTruthBranchAssociators = cms.EDProducer(
     **_workingPointArgs,
 )
 
+# Every muon segment (DT, CSC, GEM incl. GE0) in one collection, made by
+# MuonSegmentMergerProducer (GenAnalysis/ME0Truth). It needs the cell-keyed Muon channel of
+# MuonCellTruthHitIndexProducer (hitIndex), so it is not in the default sequence: addME0Truth
+# (GenAnalysis/ME0Truth/python/me0Truth_cff.py) schedules it with its inputs.
+allMuonSegmentToTruthBranchAssociators = cms.EDProducer(
+    "AllMuonSegmentToTruthBranchAssociatorsProducer",
+    recoCollections=cms.VInputTag(cms.InputTag("muonSegmentMerger")),
+    targetsSrc=cms.InputTag("truthBranchTargets", "selectedRoots"),
+    assignableTargetsSrc=cms.InputTag("truthBranchTargets", "assignableRoots"),
+    denominatorDetectors=cms.vstring("Muon"),
+    **_truthSources,
+    **_workingPointArgs,
+)
+
 allVertexToTruthBranchAssociators = cms.EDProducer(
     "AllVertexToTruthBranchAssociatorsProducer",
     recoCollections=_tags("vertices"),

@@ -22,6 +22,16 @@
 //   its track / segment purity and truth fraction w.r.t. it and its PF / ME0-ID flags. An
 //   efficiency at a threshold X is "a candidate with trkPurity >= X and segPurity >= X".
 // The ME0 muon-ID ValueMaps are optional (-2 when absent).
+//
+// Muon segments of every subdetector (mseg* vectors of trackerMuons, one entry per DT, CSC or
+// GEM segment matched to the muon in any chamber, any arbitration; msegMask holds the
+// arbitration bits): association of the merged segment collection of MuonSegmentMergerProducer
+// (DT, CSC, GEM in this order) by AllMuonSegmentToTruthBranchAssociatorsProducer on the
+// cell-keyed hit index of MuonCellTruthHitIndexProducer (DT (layer, wire), CSC (layer, strip),
+// GEM (eta partition, strip)). msegSubdet is the MuonSubdetId (1 DT, 2 CSC, 4 GEM), msegStation
+// the station (DT 1-4, CSC 1-4, GEM 0-2), msegRing the ring (DT: wheel), msegRegion the endcap
+// (+1 / -1; DT: 0), msegChamber the chamber (DT: sector). Empty when the merged collection or
+// its maps are not in the event.
 
 #include <algorithm>
 #include <cmath>
@@ -35,6 +45,13 @@
 #include "DataFormats/Common/interface/ValueMap.h"
 #include "DataFormats/GEMRecHit/interface/GEMSegment.h"
 #include "DataFormats/GEMRecHit/interface/GEMSegmentCollection.h"
+#include "DataFormats/CSCRecHit/interface/CSCSegment.h"
+#include "DataFormats/CSCRecHit/interface/CSCSegmentCollection.h"
+#include "DataFormats/DTRecHit/interface/DTRecSegment4D.h"
+#include "DataFormats/DTRecHit/interface/DTRecSegment4DCollection.h"
+#include "DataFormats/MuonDetId/interface/CSCDetId.h"
+#include "DataFormats/MuonDetId/interface/DTChamberId.h"
+#include "DataFormats/TrackingRecHit/interface/TrackingRecHitFwd.h"
 #include "DataFormats/MuonDetId/interface/GEMDetId.h"
 #include "DataFormats/MuonDetId/interface/MuonSubdetId.h"
 #include "DataFormats/MuonReco/interface/Muon.h"
@@ -44,6 +61,7 @@
 #include "FWCore/Framework/interface/Event.h"
 #include "FWCore/Framework/interface/MakerMacros.h"
 #include "FWCore/Framework/interface/one/EDAnalyzer.h"
+#include "FWCore/MessageLogger/interface/MessageLogger.h"
 #include "FWCore/ParameterSet/interface/ConfigurationDescriptions.h"
 #include "FWCore/ParameterSet/interface/ParameterSet.h"
 #include "FWCore/ParameterSet/interface/ParameterSetDescription.h"
@@ -98,6 +116,8 @@ private:
     int nME0Chambers;
     std::vector<reco::MuonSegmentMatch const*> segments;  // ME0 segments of the gemSegments product
     ME0ID me0id;
+    // every DT / CSC / GEM segment match: (index in the merged collection, match)
+    std::vector<std::pair<unsigned int, reco::MuonSegmentMatch const*>> msegs;
   };
 
   const double muonMinPt_, genMinAbsEta_, genMaxAbsEta_;
@@ -110,6 +130,13 @@ private:
   const edm::EDGetTokenT<edm::ValueMap<int>> me0idCategoryToken_, me0idAcceptedToken_, me0idWPToken_,
       me0idKFNValidHitsToken_;
   const edm::EDGetTokenT<edm::ValueMap<float>> me0idScoreToken_;
+  // all muon segments: the inputs of the merger (for the product ids of the muon refs), the
+  // merged collection with its offsets, and its association maps
+  const edm::EDGetTokenT<DTRecSegment4DCollection> dtSegmentsToken_;
+  const edm::EDGetTokenT<CSCSegmentCollection> cscSegmentsToken_;
+  const edm::EDGetTokenT<TrackingRecHitCollection> msegToken_;
+  const edm::EDGetTokenT<std::vector<unsigned int>> msegOffsetsToken_;
+  const edm::EDGetTokenT<MapType> msegFixedToken_, msegT2RToken_;
 
   TTree* recoTree_ = nullptr;
   TTree* genTree_ = nullptr;
@@ -139,6 +166,10 @@ private:
   std::vector<float> r_segPurityTrkBest;
   std::vector<float> r_segBestPurity, r_segMuPurity, r_segMuShared, r_segMuTruthFrac, r_segPurityTrkMu,
       r_segTruthFracTrkMu, r_segAdNomPurity;
+  // all muon segments (DT, CSC, GEM)
+  std::vector<int> r_msegKey, r_msegSubdet, r_msegStation, r_msegRing, r_msegRegion, r_msegChamber, r_msegNRecHits,
+      r_msegMask, r_msegBestId, r_msegBestPdgId, r_msegBestIsPU, r_msegMuId;
+  std::vector<float> r_msegBestPurity, r_msegPurityTrkBest, r_msegMuPurity, r_msegPurityTrkMu, r_msegTruthFracTrkMu;
 
   // ── genMuons ──
   float g_pt, g_eta, g_phi;
@@ -169,7 +200,13 @@ ME0TruthNtuplizer::ME0TruthNtuplizer(edm::ParameterSet const& cfg)
       me0idAcceptedToken_(consumes(cfg.getParameter<edm::InputTag>("me0idAccepted"))),
       me0idWPToken_(consumes(cfg.getParameter<edm::InputTag>("me0idWP"))),
       me0idKFNValidHitsToken_(consumes(cfg.getParameter<edm::InputTag>("me0idKFNValidHits"))),
-      me0idScoreToken_(consumes(cfg.getParameter<edm::InputTag>("me0idScore"))) {
+      me0idScoreToken_(consumes(cfg.getParameter<edm::InputTag>("me0idScore"))),
+      dtSegmentsToken_(consumes(cfg.getParameter<edm::InputTag>("dtSegments"))),
+      cscSegmentsToken_(consumes(cfg.getParameter<edm::InputTag>("cscSegments"))),
+      msegToken_(consumes(cfg.getParameter<edm::InputTag>("muonSegments"))),
+      msegOffsetsToken_(consumes(cfg.getParameter<edm::InputTag>("muonSegmentOffsets"))),
+      msegFixedToken_(consumes(cfg.getParameter<edm::InputTag>("muonSegmentRecoToTruthFixed"))),
+      msegT2RToken_(consumes(cfg.getParameter<edm::InputTag>("muonSegmentTruthToReco"))) {
   usesResource("TFileService");
 }
 
@@ -244,6 +281,23 @@ void ME0TruthNtuplizer::beginJob() {
   r->Branch("segAdNomId", &r_segAdNomId);
   r->Branch("segAdNomPdgId", &r_segAdNomPdgId);
   r->Branch("segAdNomPurity", &r_segAdNomPurity);
+  r->Branch("msegKey", &r_msegKey);
+  r->Branch("msegSubdet", &r_msegSubdet);
+  r->Branch("msegStation", &r_msegStation);
+  r->Branch("msegRing", &r_msegRing);
+  r->Branch("msegRegion", &r_msegRegion);
+  r->Branch("msegChamber", &r_msegChamber);
+  r->Branch("msegNRecHits", &r_msegNRecHits);
+  r->Branch("msegMask", &r_msegMask);
+  r->Branch("msegBestId", &r_msegBestId);
+  r->Branch("msegBestPdgId", &r_msegBestPdgId);
+  r->Branch("msegBestPurity", &r_msegBestPurity);
+  r->Branch("msegBestIsPU", &r_msegBestIsPU);
+  r->Branch("msegPurityTrkBest", &r_msegPurityTrkBest);
+  r->Branch("msegMuId", &r_msegMuId);
+  r->Branch("msegMuPurity", &r_msegMuPurity);
+  r->Branch("msegPurityTrkMu", &r_msegPurityTrkMu);
+  r->Branch("msegTruthFracTrkMu", &r_msegTruthFracTrkMu);
 
   auto* g = genTree_;
   g->Branch("genPt", &g_pt, "genPt/F");
@@ -311,6 +365,20 @@ void ME0TruthNtuplizer::analyze(edm::Event const& event, edm::EventSetup const&)
   const edm::ProductID trackPid = tracks.isValid() ? tracks.id() : edm::ProductID{};
   const edm::ProductID segPid = segments.isValid() ? segments.id() : edm::ProductID{};
 
+  // merged muon segments: usable only if the offsets agree with the merged collection
+  auto const msegs = event.getHandle(msegToken_);
+  auto const msegOffsets = event.getHandle(msegOffsetsToken_);
+  auto const msegFixed = event.getHandle(msegFixedToken_);
+  auto const msegT2R = event.getHandle(msegT2RToken_);
+  auto const dtSegments = event.getHandle(dtSegmentsToken_);
+  auto const cscSegments = event.getHandle(cscSegmentsToken_);
+  const bool msegOk = msegs.isValid() && msegOffsets.isValid() && msegOffsets->size() == 4 &&
+                      msegOffsets->back() == msegs->size() && msegFixed.isValid();
+  if (msegs.isValid() && !msegOk)
+    edm::LogWarning("ME0TruthNtuplizer") << "merged muon segments without consistent offsets / maps: mseg* left empty";
+  const edm::ProductID dtPid = dtSegments.isValid() ? dtSegments.id() : edm::ProductID{};
+  const edm::ProductID cscPid = cscSegments.isValid() ? cscSegments.id() : edm::ProductID{};
+
   auto pdgIdOf = [&](int id) { return id >= 0 && id < static_cast<int>(nParticles) ? graph.particle(id).pdgId() : 0; };
   auto isMuon = [&](int id) { return std::abs(pdgIdOf(id)) == 13; };
 
@@ -365,7 +433,7 @@ void ME0TruthNtuplizer::analyze(edm::Event const& event, edm::EventSetup const&)
       auto const& mu = (*muons)[i];
       if (!mu.isTrackerMuon() || mu.innerTrack().isNull() || mu.innerTrack().id() != trackPid)
         continue;
-      Candidate c{&mu, mu.innerTrack(), mu.isPFMuon(), PFMuonAlgo::isMuon(reco::MuonRef(muons, i)), 0, {}, {}};
+      Candidate c{&mu, mu.innerTrack(), mu.isPFMuon(), PFMuonAlgo::isMuon(reco::MuonRef(muons, i)), 0, {}, {}, {}};
       for (auto const& ch : mu.matches()) {
         if (ch.detector() != MuonSubdetId::GEM || GEMDetId(ch.id).station() != 0)
           continue;
@@ -377,6 +445,23 @@ void ME0TruthNtuplizer::analyze(edm::Event const& event, edm::EventSetup const&)
       if (c.nME0Chambers == 0)
         continue;
       c.me0id = me0idOf(c.track, event);
+      // every segment of every chamber, as an index of the merged collection (the merger
+      // appends DT, CSC, GEM in this order, each in key order)
+      if (msegOk) {
+        auto const& off = *msegOffsets;
+        for (auto const& ch : mu.matches()) {
+          for (auto const& s : ch.segmentMatches) {
+            if (s.dtSegmentRef.isNonnull() && s.dtSegmentRef.id() == dtPid && off[0] + s.dtSegmentRef.key() < off[1])
+              c.msegs.emplace_back(off[0] + s.dtSegmentRef.key(), &s);
+            else if (s.cscSegmentRef.isNonnull() && s.cscSegmentRef.id() == cscPid &&
+                     off[1] + s.cscSegmentRef.key() < off[2])
+              c.msegs.emplace_back(off[1] + s.cscSegmentRef.key(), &s);
+          }
+          for (auto const& s : ch.gemMatches)
+            if (s.gemSegmentRef.isNonnull() && s.gemSegmentRef.id() == segPid && off[2] + s.gemSegmentRef.key() < off[3])
+              c.msegs.emplace_back(off[2] + s.gemSegmentRef.key(), &s);
+        }
+      }
       cands.push_back(std::move(c));
     }
   }
@@ -472,6 +557,66 @@ void ME0TruthNtuplizer::analyze(edm::Event const& event, edm::EventSetup const&)
       r_segAdNomPurity.push_back(sa.purity);
       r_segMaxPurityTrkMu = std::max(r_segMaxPurityTrkMu, pTrkMu);
       r_segMaxPurityAnyMu = std::max(r_segMaxPurityAnyMu, sm.purity);
+    }
+
+    for (auto* v : {&r_msegKey, &r_msegSubdet, &r_msegStation, &r_msegRing, &r_msegRegion, &r_msegChamber,
+                    &r_msegNRecHits, &r_msegMask, &r_msegBestId, &r_msegBestPdgId, &r_msegBestIsPU, &r_msegMuId})
+      v->clear();
+    for (auto* v :
+         {&r_msegBestPurity, &r_msegPurityTrkBest, &r_msegMuPurity, &r_msegPurityTrkMu, &r_msegTruthFracTrkMu})
+      v->clear();
+    for (auto const& [mk, match] : c.msegs) {
+      auto const& seg = (*msegs)[mk];
+      const DetId det = seg.geographicalId();
+      int subdet = det.subdetId(), station = -1, ring = -99, region = 0, chamber = -1, nRecHits = 0;
+      if (subdet == MuonSubdetId::DT) {
+        const DTChamberId id(det.rawId());
+        station = id.station();
+        ring = id.wheel();
+        chamber = id.sector();
+        if (auto const* dt = dynamic_cast<DTRecSegment4D const*>(&seg)) {
+          if (dt->phiSegment())
+            nRecHits += dt->phiSegment()->specificRecHits().size();
+          if (dt->zSegment())
+            nRecHits += dt->zSegment()->specificRecHits().size();
+        }
+      } else if (subdet == MuonSubdetId::CSC) {
+        const CSCDetId id(det.rawId());
+        station = id.station();
+        ring = id.ring();
+        region = id.endcap() == 1 ? 1 : -1;
+        chamber = id.chamber();
+        if (auto const* csc = dynamic_cast<CSCSegment const*>(&seg))
+          nRecHits = csc->nRecHits();
+      } else if (subdet == MuonSubdetId::GEM) {
+        const GEMDetId id(det.rawId());
+        station = id.station();
+        ring = id.ring();
+        region = id.region();
+        chamber = id.chamber();
+        if (auto const* gem = dynamic_cast<GEMSegment const*>(&seg))
+          nRecHits = gem->nRecHits();
+      }
+      auto const* mrow = rowOf(msegFixed, mk);
+      const Match mb = firstOf(mrow);
+      const Match mm = bestMuonOf(mrow);
+      r_msegKey.push_back(mk);
+      r_msegSubdet.push_back(subdet);
+      r_msegStation.push_back(station);
+      r_msegRing.push_back(ring);
+      r_msegRegion.push_back(region);
+      r_msegChamber.push_back(chamber);
+      r_msegNRecHits.push_back(nRecHits);
+      r_msegMask.push_back(static_cast<int>(match->mask));
+      r_msegBestId.push_back(mb.id);
+      r_msegBestPdgId.push_back(pdgIdOf(mb.id));
+      r_msegBestPurity.push_back(mb.purity);
+      r_msegBestIsPU.push_back(mb.id >= 0 ? graph.particle(mb.id).isFromPileup() : 0);
+      r_msegPurityTrkBest.push_back(best.id >= 0 ? purityWrt(mrow, best.id).purity : 0.f);
+      r_msegMuId.push_back(mm.id);
+      r_msegMuPurity.push_back(mm.purity);
+      r_msegPurityTrkMu.push_back(tm.id >= 0 ? purityWrt(mrow, tm.id).purity : 0.f);
+      r_msegTruthFracTrkMu.push_back(truthFracOf(msegT2R, tm.id, mk));
     }
     recoTree_->Fill();
   }
@@ -573,6 +718,13 @@ void ME0TruthNtuplizer::fillDescriptions(edm::ConfigurationDescriptions& descrip
   desc.add<edm::InputTag>("me0idScore", edm::InputTag("ticlCandidate", "muonIDScore"));
   desc.add<edm::InputTag>("me0idWP", edm::InputTag("ticlCandidate", "muonIDWP"));
   desc.add<edm::InputTag>("me0idKFNValidHits", edm::InputTag("ticlCandidate", "muonIDKFNValidHits"));
+  const std::string mseg = "allMuonSegmentToTruthBranchAssociators";
+  desc.add<edm::InputTag>("dtSegments", edm::InputTag("dt4DSegments"));
+  desc.add<edm::InputTag>("cscSegments", edm::InputTag("cscSegments"));
+  desc.add<edm::InputTag>("muonSegments", edm::InputTag("muonSegmentMerger"));
+  desc.add<edm::InputTag>("muonSegmentOffsets", edm::InputTag("muonSegmentMerger", "offsets"));
+  desc.add<edm::InputTag>("muonSegmentRecoToTruthFixed", edm::InputTag(mseg, "muonSegmentMergerRecoToTruthFixed"));
+  desc.add<edm::InputTag>("muonSegmentTruthToReco", edm::InputTag(mseg, "muonSegmentMergerTruthToReco"));
   descriptions.add("me0TruthNtuplizer", desc);
 }
 

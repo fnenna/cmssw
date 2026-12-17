@@ -84,8 +84,8 @@ private:
 
   std::unique_ptr<TICLInterpretationAlgoBase<reco::Track>> generalInterpretationAlgo_;
   std::unique_ptr<TICLInterpretationAlgoBase<reco::Track>> muonInterpretationAlgo_;
-  // the muon algorithm as MuonInterpretationAlgo (nullptr if another type is configured),
-  // to store its per-track muon-ID record as ValueMaps on the tracks
+  // the muon algorithm as MuonInterpretationAlgo (required), to store its per-track
+  // muon-ID record as ValueMaps on the tracks
   const ticl::MuonInterpretationAlgo *muonIDAlgo_ = nullptr;
   std::vector<edm::EDGetTokenT<std::vector<Trackster>>> egamma_tracksters_tokens_;
   std::vector<edm::EDGetTokenT<std::vector<std::vector<unsigned>>>> egamma_tracksterlinks_tokens_;
@@ -239,6 +239,9 @@ TICLCandidateProducer::TICLCandidateProducer(const edm::ParameterSet &ps, const 
   muonInterpretationAlgo_ =
       TICLGeneralInterpretationPluginFactory::get()->create(muonAlgoType, muonInterpretationPSet, consumesCollector());
   muonIDAlgo_ = dynamic_cast<const ticl::MuonInterpretationAlgo *>(muonInterpretationAlgo_.get());
+  if (!muonIDAlgo_)
+    throw cms::Exception("Configuration") << "TICLCandidateProducer: the muon interpretation algorithm '"
+                                          << muonAlgoType << "' is not a MuonInterpretationAlgo";
 }
 
 std::unique_ptr<ticl::TICLONNXGlobalCache> TICLCandidateProducer::initializeGlobalCache(
@@ -538,11 +541,10 @@ void TICLCandidateProducer::produce(edm::Event &evt, const edm::EventSetup &es) 
   evt.put(std::move(resultCandidates));
   evt.put(std::move(linkedTracksters), "linkedTracksters");
 
-  // muon-ID record on the input tracks; defaults (not routed to the muon pass) if the
-  // configured muon algorithm is not MuonInterpretationAlgo
+  // muon-ID record on the input tracks, filled by MuonInterpretationAlgo::makeCandidates
   const size_t nTracks = tracks.size();
-  auto putMap = [&](const char *label, auto values) {
-    using T = typename decltype(values)::value_type;
+  auto putMap = [&](const char *label, const auto &values) {
+    using T = typename std::decay_t<decltype(values)>::value_type;
     if (values.size() != nTracks)
       throw cms::Exception("LogicError") << "TICLCandidateProducer: " << label << " has " << values.size()
                                          << " entries for " << nTracks << " tracks";
@@ -552,20 +554,12 @@ void TICLCandidateProducer::produce(edm::Event &evt, const edm::EventSetup &es) 
     filler.fill();
     evt.put(std::move(map), label);
   };
-  if (muonIDAlgo_ && muonIDAlgo_->muonIDInfo().category.size() == nTracks) {
-    const auto &info = muonIDAlgo_->muonIDInfo();
-    putMap("muonIDCategory", info.category);
-    putMap("muonIDAccepted", info.accepted);
-    putMap("muonIDScore", info.score);
-    putMap("muonIDWP", info.wp);
-    putMap("muonIDKFNValidHits", info.kfNValidHits);
-  } else {
-    putMap("muonIDCategory", std::vector<int>(nTracks, ticl::MuonInterpretationAlgo::kNotRouted));
-    putMap("muonIDAccepted", std::vector<int>(nTracks, -1));
-    putMap("muonIDScore", std::vector<float>(nTracks, -1.f));
-    putMap("muonIDWP", std::vector<int>(nTracks, ticl::MuonInterpretationAlgo::kNoWP));
-    putMap("muonIDKFNValidHits", std::vector<int>(nTracks, -1));
-  }
+  const auto &info = muonIDAlgo_->muonIDInfo();
+  putMap("muonIDCategory", info.category);
+  putMap("muonIDAccepted", info.accepted);
+  putMap("muonIDScore", info.score);
+  putMap("muonIDWP", info.wp);
+  putMap("muonIDKFNValidHits", info.kfNValidHits);
 }
 
 template <typename F>

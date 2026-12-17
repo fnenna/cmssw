@@ -14,7 +14,10 @@
 <library file="ME0TruthNtuplizer.cc" name="GenAnalysisME0TruthNtuplizer">
   <use name="CommonTools/UtilAlgos"/>
   <use name="DataFormats/Common"/>
+  <use name="DataFormats/CSCRecHit"/>
+  <use name="DataFormats/DTRecHit"/>
   <use name="DataFormats/GEMRecHit"/>
+  <use name="DataFormats/TrackingRecHit"/>
   <use name="DataFormats/MuonDetId"/>
   <use name="DataFormats/MuonReco"/>
   <use name="DataFormats/TrackReco"/>
@@ -27,5 +30,32 @@
   <use name="SimDataFormats/Associations"/>
   <use name="SimDataFormats/TruthInfo"/>
   <use name="root"/>
+  <flags EDM_PLUGIN="1"/>
+</library>
+
+<library file="MuonCellTruthHitIndexProducer.cc" name="GenAnalysisME0TruthMuonCellHitIndex">
+  <use name="DataFormats/Common"/>
+  <use name="DataFormats/MuonDetId"/>
+  <use name="FWCore/Framework"/>
+  <use name="FWCore/MessageLogger"/>
+  <use name="FWCore/ParameterSet"/>
+  <use name="FWCore/Utilities"/>
+  <use name="PhysicsTools/TruthInfo"/>
+  <use name="SimDataFormats/DigiSimLinks"/>
+  <use name="SimDataFormats/EncodedEventId"/>
+  <use name="SimDataFormats/GEMDigiSimLink"/>
+  <use name="SimDataFormats/TrackerDigiSimLink"/>
+  <use name="SimDataFormats/TruthInfo"/>
+  <flags EDM_PLUGIN="1"/>
+</library>
+
+<library file="MuonSegmentMergerProducer.cc" name="GenAnalysisME0TruthMuonSegmentMerger">
+  <use name="DataFormats/CSCRecHit"/>
+  <use name="DataFormats/DTRecHit"/>
+  <use name="DataFormats/GEMRecHit"/>
+  <use name="DataFormats/TrackingRecHit"/>
+  <use name="FWCore/Framework"/>
+  <use name="FWCore/ParameterSet"/>
+  <use name="FWCore/Utilities"/>
   <flags EDM_PLUGIN="1"/>
 </library>

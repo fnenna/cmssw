@@ -11,6 +11,12 @@ allGEMSegmentToTruthBranchAssociators), and read a step2 with the truth graph, t
 gemStripTruth=True (default) points the GEM-segment associator to the hit index of
 GEMStripTruthHitIndexProducer, keyed by (eta partition, strip). With False it keeps the
 standard hit index, keyed by eta partition only (the association of the old ntuples).
+
+muonSegments=True (default) also associates every muon segment (DT, CSC, GEM) of the event:
+MuonSegmentMergerProducer puts them in one collection, MuonCellTruthHitIndexProducer builds
+the cell-keyed Muon truth (DT wire, CSC strip, GEM strip, from the digi sim links: the step2
+must keep simMuonDTDigis and simMuonCSCDigis:MuonCSCStripDigiSimLinks), and
+allMuonSegmentToTruthBranchAssociators matches them; the ntuplizer writes the mseg* branches.
 """
 
 import FWCore.ParameterSet.Config as cms
@@ -24,8 +30,27 @@ gemStripTruthHitIndexProducer = cms.EDProducer(
     sharedSubgraphStore=cms.bool(True),
 )
 
+muonSegmentMerger = cms.EDProducer(
+    "MuonSegmentMergerProducer",
+    dtSegments=cms.InputTag("dt4DSegments"),
+    cscSegments=cms.InputTag("cscSegments"),
+    gemSegments=cms.InputTag("gemSegments"),
+)
+
+muonCellTruthHitIndexProducer = cms.EDProducer(
+    "MuonCellTruthHitIndexProducer",
+    src=cms.InputTag("truthLogicalGraphProducer"),
+    rawSrc=cms.InputTag("mix"),
+    gemDigiSimLinks=cms.InputTag("simMuonGEMDigis", "GEM"),
+    dtDigiSimLinks=cms.InputTag("simMuonDTDigis"),
+    cscStripDigiSimLinks=cms.InputTag("simMuonCSCDigis", "MuonCSCStripDigiSimLinks"),
+    gemInTimeOnly=cms.bool(False),
+    sharedSubgraphStore=cms.bool(True),
+)
+
 _trk = "allTrackToTruthBranchAssociators"
 _seg = "allGEMSegmentToTruthBranchAssociators"
+_mseg = "allMuonSegmentToTruthBranchAssociators"
 
 me0TruthNtuplizer = cms.EDAnalyzer(
     "ME0TruthNtuplizer",
@@ -49,10 +74,17 @@ me0TruthNtuplizer = cms.EDAnalyzer(
     me0idScore=cms.InputTag("ticlCandidate", "muonIDScore"),
     me0idWP=cms.InputTag("ticlCandidate", "muonIDWP"),
     me0idKFNValidHits=cms.InputTag("ticlCandidate", "muonIDKFNValidHits"),
+    # all muon segments (mseg* branches; empty if the merged collection is not produced)
+    dtSegments=cms.InputTag("dt4DSegments"),
+    cscSegments=cms.InputTag("cscSegments"),
+    muonSegments=cms.InputTag("muonSegmentMerger"),
+    muonSegmentOffsets=cms.InputTag("muonSegmentMerger", "offsets"),
+    muonSegmentRecoToTruthFixed=cms.InputTag(_mseg, "muonSegmentMergerRecoToTruthFixed"),
+    muonSegmentTruthToReco=cms.InputTag(_mseg, "muonSegmentMergerTruthToReco"),
 )
 
 
-def addME0Truth(process, outputFile=None, label="me0truth", gemStripTruth=True, **overrides):
+def addME0Truth(process, outputFile=None, label="me0truth", gemStripTruth=True, muonSegments=True, **overrides):
     """Add the ntuplizer in its own Path (the strip hit index runs on demand from a Task)."""
     if not hasattr(process, _seg):
         raise RuntimeError("addME0Truth: %s is not in the process: load the truth associators first" % _seg)
@@ -63,6 +95,15 @@ def addME0Truth(process, outputFile=None, label="me0truth", gemStripTruth=True, 
         process.gemStripTruthHitIndexProducer = gemStripTruthHitIndexProducer.clone()
         getattr(process, _seg).hitIndex = cms.InputTag("gemStripTruthHitIndexProducer")
         tasks.append(process.gemStripTruthHitIndexProducer)
+    if muonSegments:
+        from SimGeneral.TruthGraphAssociatorProducers.truthGraphAssociators_cff import (
+            allMuonSegmentToTruthBranchAssociators,
+        )
+        process.muonSegmentMerger = muonSegmentMerger.clone()
+        process.muonCellTruthHitIndexProducer = muonCellTruthHitIndexProducer.clone()
+        setattr(process, _mseg, allMuonSegmentToTruthBranchAssociators.clone(
+            hitIndex=cms.InputTag("muonCellTruthHitIndexProducer")))
+        tasks += [process.muonSegmentMerger, process.muonCellTruthHitIndexProducer, getattr(process, _mseg)]
     setattr(process, label, me0TruthNtuplizer.clone(**overrides))
     path = cms.Path(getattr(process, label), cms.Task(*tasks))
     setattr(process, label + "Path", path)

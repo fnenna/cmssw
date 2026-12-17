@@ -60,6 +60,10 @@
 #include "SimDataFormats/TruthInfo/interface/LogicalGraphHitIndex.h"
 #include "DataFormats/GEMRecHit/interface/GEMSegment.h"
 #include "DataFormats/GEMRecHit/interface/GEMSegmentCollection.h"
+#include "DataFormats/CSCRecHit/interface/CSCSegment.h"
+#include "DataFormats/DTRecHit/interface/DTRecSegment4D.h"
+#include "DataFormats/TrackingRecHit/interface/TrackingRecHit.h"
+#include "DataFormats/TrackingRecHit/interface/TrackingRecHitFwd.h"
 
 // GEMSegment -> its rechits (ported from the pre5 local RecoHitAdapters.h; declared here,
 // before the producer template, so that the qualified truth::recoHits call finds it, and
@@ -81,6 +85,46 @@ namespace truth {
         h.cell = static_cast<uint32_t>(strip);
         hits.push_back(h);
       }
+    }
+    std::sort(hits.begin(), hits.end(), [](RecoHit const& a, RecoHit const& b) {
+      return a.detId != b.detId ? a.detId < b.detId : a.cell < b.cell;
+    });
+    return hits;
+  }
+
+  // Any muon segment (DT, CSC or GEM) of a merged collection (edm::OwnVector<TrackingRecHit>,
+  // see GenAnalysis/ME0Truth MuonSegmentMergerProducer) -> its rechits, one entry per cell, to
+  // be matched against a Muon channel keyed by cell (MuonCellTruthHitIndexProducer):
+  //   DT   (layer, wire) of every 1D hit of the phi and z projections: the DT digi sim links
+  //        are per wire, so no widening;
+  //   CSC  (layer, strip) of every strip of every 2D hit (the 3-strip charge cluster of the
+  //        rechit already includes the neighbouring strips, so no widening);
+  //   GEM  the GEMSegment adapter above (cluster strips widened by one on each side).
+  // Any other type yields no hit. Sorted by (detId, cell).
+  inline std::vector<RecoHit> recoHits(TrackingRecHit const& segment) {
+    if (auto const* gem = dynamic_cast<GEMSegment const*>(&segment))
+      return recoHits(*gem);
+    std::vector<RecoHit> hits;
+    auto add = [&hits](uint32_t detId, int cell) {
+      RecoHit h;
+      h.detId = detId;
+      h.fraction = 1.0f;
+      h.cell = static_cast<uint32_t>(cell);
+      hits.push_back(h);
+    };
+    if (auto const* dt = dynamic_cast<DTRecSegment4D const*>(&segment)) {
+      auto addProjection = [&add](DTRecSegment2D const* projection) {
+        if (projection == nullptr)
+          return;
+        for (auto const& hit : projection->specificRecHits())
+          add(hit.wireId().layerId().rawId(), hit.wireId().wire());
+      };
+      addProjection(dt->phiSegment());
+      addProjection(dt->zSegment());
+    } else if (auto const* csc = dynamic_cast<CSCSegment const*>(&segment)) {
+      for (auto const& hit : csc->specificRecHits())
+        for (unsigned int i = 0; i < hit.nStrips(); ++i)
+          add(hit.cscDetId().rawId(), hit.channels(i));
     }
     std::sort(hits.begin(), hits.end(), [](RecoHit const& a, RecoHit const& b) {
       return a.detId != b.detId ? a.detId < b.detId : a.cell < b.cell;
@@ -259,8 +303,21 @@ namespace {
     static constexpr const char* cfiName = "allGEMSegmentToTruthBranchAssociators";
   };
 
+  // Every muon segment (DT, CSC, GEM) in one collection, an edm::OwnVector<TrackingRecHit>
+  // of segment clones: matched like the GEM segments, on shared cells in the Muon channel.
+  // The subdetector and station of each segment are in its DetId.
+  template <>
+  struct TruthAssociationTraits<TrackingRecHit> {
+    static constexpr auto strategy = AssociationStrategy::HitBased;
+    using MapType = ticl::TICLAssociationMap<ticl::mapWithSharedEnergyAndScore>;
+    static constexpr truth::HitChannel channel = truth::HitChannel::Muon;
+    static constexpr auto metric = truth::BranchHitAssociator::Metric::SharedHits;
+    static constexpr const char* cfiName = "allMuonSegmentToTruthBranchAssociators";
+  };
+
   // The event product holding the objects of a domain: a std::vector, except the GEM
-  // segments, stored as a RangeMap (no operator[], so they are read with a range-for).
+  // segments, stored as a RangeMap (no operator[], so they are read with a range-for),
+  // and the merged muon segments, an edm::OwnVector<TrackingRecHit>.
   template <typename RECO>
   struct RecoCollection {
     using type = std::vector<RECO>;
@@ -268,6 +325,10 @@ namespace {
   template <>
   struct RecoCollection<GEMSegment> {
     using type = GEMSegmentCollection;
+  };
+  template <>
+  struct RecoCollection<TrackingRecHit> {
+    using type = TrackingRecHitCollection;
   };
 
   [[nodiscard]] inline std::optional<uint32_t> countingVertex(
@@ -1062,3 +1123,5 @@ using TruthBranchCandidateAssociatorsProducer = AllRecoToTruthBranchAssociatorsP
 DEFINE_FWK_MODULE(TruthBranchCandidateAssociatorsProducer);
 using AllGEMSegmentToTruthBranchAssociatorsProducer = AllRecoToTruthBranchAssociatorsProducer<GEMSegment>;
 DEFINE_FWK_MODULE(AllGEMSegmentToTruthBranchAssociatorsProducer);
+using AllMuonSegmentToTruthBranchAssociatorsProducer = AllRecoToTruthBranchAssociatorsProducer<TrackingRecHit>;
+DEFINE_FWK_MODULE(AllMuonSegmentToTruthBranchAssociatorsProducer);
