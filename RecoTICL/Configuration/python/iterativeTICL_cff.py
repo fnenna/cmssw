@@ -11,6 +11,7 @@ from RecoTICL.Configuration.CLUE3DEM_cff import *
 from RecoTICL.Configuration.CLUE3DHAD_cff import *
 from RecoTICL.Configuration.PRbyRecovery_cff import *
 from RecoTICL.Configuration.CLUE3DBarrel_cff import *
+from RecoTICL.Configuration.KalmanFilterStep_cff import *
 
 from RecoTICL.LayerClustering.ticlLayerTileProducer_cfi import ticlLayerTileProducer
 from RecoTICL.ParticleFlow.pfTICLProducer_cfi import pfTICLProducer as _pfTICLProducer
@@ -189,6 +190,16 @@ iterTICLTask = cms.Task(
 ticlLayerTileHFNose = ticlLayerTileProducer.clone(
     detector = 'HFNose'
 )
+
+# Add Kalman Filter
+from Configuration.ProcessModifiers.hgcal_ticl_kf_cff import hgcal_ticl_kf
+ticlRecHitTile = ticlLayerTileProducer.clone(
+    isLC = False
+)
+
+ticlRecHitTileTask = cms.Task(ticlRecHitTile)
+hgcal_ticl_kf.toModify(ticlIterationsTask, func=lambda x : x.add(ticlRecHitTileTask, ticlKalmanFilterStepTask))
+
 ticlLayerTileHFNoseTask = cms.Task(ticlLayerTileHFNose)
 iterHFNoseTICLTask = cms.Task(
     ticlLayerTileHFNoseTask,
