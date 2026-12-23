@@ -91,6 +91,11 @@ private:
   const edm::EDGetTokenT<std::vector<reco::CaloCluster>> clusters_token_;
   const edm::EDGetTokenT<edm::ValueMap<std::pair<float, float>>> clustersTime_token_;
   const bool regressionAndPid_;
+  // A muon-candidate track rejected by the muon interpretation and left without a
+  // trackster by the general pass gets a track-only charged-hadron candidate: otherwise
+  // it has no TICL candidate, the standard PF takes it (it vetoes only the pfTICL
+  // tracks) and PFMuonAlgo can still make it a PF muon, undoing the rejection.
+  const bool rejectedMuonsAsChargedHadrons_;
   std::unique_ptr<TracksterInferenceAlgoBase> inferenceAlgo_;
 
   std::vector<edm::EDGetTokenT<std::vector<float>>> original_masks_tokens_;
@@ -128,6 +133,7 @@ TICLCandidateProducer::TICLCandidateProducer(const edm::ParameterSet &ps, const 
       clustersTime_token_(
           consumes<edm::ValueMap<std::pair<float, float>>>(ps.getParameter<edm::InputTag>("layer_clustersTime"))),
       regressionAndPid_(ps.getParameter<bool>("regressionAndPid")),
+      rejectedMuonsAsChargedHadrons_(ps.getParameter<bool>("rejectedMuonsAsChargedHadrons")),
       tracks_token_(consumes<std::vector<reco::Track>>(ps.getParameter<edm::InputTag>("tracks"))),
       muons_token_(consumes<std::vector<reco::Muon>>(ps.getParameter<edm::InputTag>("muons"))),
       useMTDTiming_(ps.getParameter<bool>("useMTDTiming")),
@@ -251,13 +257,9 @@ void filterTracks(edm::Handle<std::vector<reco::Track>> tkH,
   auto const &tracks = *tkH;
   for (unsigned i = 0; i < tracks.size(); ++i) {
     const auto &tk = tracks[i];
-    reco::TrackRef trackref = reco::TrackRef(tkH, i);
 
-    // veto tracks associated to muons
-    int muId = PFMuonAlgo::muAssocToTrack(trackref, *muons_h);
-    const reco::MuonRef muonref = reco::MuonRef(muons_h, muId);
-
-    if (!cutTk_((tk)) or (muId != -1 and PFMuonAlgo::isMuon(muonref) and not(*muons_h)[muId].isTrackerMuon())) {
+    // no muon veto: the tracks of global and tracker muons go to the muon interpretation
+    if (!cutTk_((tk))) {
       maskTracks[i] = false;
       continue;
     }
@@ -330,8 +332,11 @@ void TICLCandidateProducer::produce(edm::Event &evt, const edm::EventSetup &es) 
       continue;
     auto trackRef = edm::Ref<reco::TrackCollection>(tracks_h, i);
     const int muId = PFMuonAlgo::muAssocToTrack(trackRef, *muons_h);
-    const reco::MuonRef muonRef(muons_h, muId);
-    if (muonRef.isNonnull() and PFMuonAlgo::isMuon(muonRef)) {
+    if (muId < 0)
+      continue;
+    // Global and tracker muons, at any eta: the muon interpretation decides which are muons.
+    const reco::Muon &muon = (*muons_h)[muId];
+    if (muon.isGlobalMuon() or muon.isTrackerMuon()) {
       muonTrackMask[i] = true;
       generalTrackMask[i] = false;
     }
@@ -367,10 +372,12 @@ void TICLCandidateProducer::produce(edm::Event &evt, const edm::EventSetup &es) 
 
   // A track the muon pass rejected is not a muon: route it back to the general pass so
   // it is reconstructed there (and no muon candidate is built for it below).
+  std::vector<bool> rejectedMuonTrack(tracks.size(), false);
   for (size_t iTrack = 0; iTrack < tracks.size(); ++iTrack) {
     if (muonTrackMask[iTrack] && muonInTrackIndices[iTrack] == kMuonRejected) {
       muonTrackMask[iTrack] = false;
       generalTrackMask[iTrack] = true;
+      rejectedMuonTrack[iTrack] = true;
     }
   }
 
@@ -436,6 +443,11 @@ void TICLCandidateProducer::produce(edm::Event &evt, const edm::EventSetup &es) 
         linkedTracksters->push_back((*linkedResultTracksters)[tracksterId]);
         resultCandidates->push_back(chargedCandidate);
         maskTracksters[tracksterId] = false;
+      } else if (rejectedMuonsAsChargedHadrons_ && rejectedMuonTrack[iTrack]) {
+        // track-only charged hadron (pdgId 211, energy from the track momentum)
+        TICLCandidate chargedCandidate(trackPtr, edm::Ptr<Trackster>());
+        linkedTracksters->emplace_back();
+        resultCandidates->push_back(chargedCandidate);
       }
     }
   }
@@ -617,6 +629,9 @@ void TICLCandidateProducer::fillDescriptions(edm::ConfigurationDescriptions &des
                         "1.48 < abs(eta) < 3.0 && pt > 1. && quality(\"highPurity\") && "
                         "hitPattern().numberOfLostHits(\"MISSING_OUTER_HITS\") < 5");
   desc.add<bool>("regressionAndPid", true);
+  desc.add<bool>("rejectedMuonsAsChargedHadrons", false)
+      ->setComment("Track-only charged-hadron candidate for the muon tracks rejected by the muon pass and "
+                   "not linked to a trackster by the general pass (so the standard PF cannot make them muons)");
   desc.add<std::string>("inferenceAlgo", "TracksterInferenceByPFN");
   descriptions.add("ticlCandidateProducer", desc);
 }

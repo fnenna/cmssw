@@ -18,7 +18,11 @@ filteredLayerClustersKalmanFilter = _filteredLayerClustersProducer.clone(
 
 # SeedProducer
 
-hgcTrackSeedByGeneralTracks = hgcTrackSeedEDProducer.clone()
+# Seed the KF only with the tracks of global or tracker muons (the muons that
+# TICLCandidateProducer routes to the muon interpretation, same muon collection)
+hgcTrackSeedByGeneralTracks = _hgcTrackSeedEDProducer.clone(
+    muons = "muons1stStep"
+)
 
 # PATTERN RECOGNITION
 

@@ -18,6 +18,8 @@
 //      back to the rule-based MIP/not-energetic test so the algo is runnable.
 // A track accepted as a muon has its MIP tracksters masked (consumed) and is reported
 // so the producer builds a muon candidate from the track momentum.
+// With apply_kf_id the decision is instead the HGCAL Kalman Filter muon ID: muon if the KF
+// track seeded by the track has >= kf_min_valid_hits valid hits.
 
 #include "FWCore/Framework/interface/Frameworkfwd.h"
 #include "FWCore/Framework/interface/ESHandle.h"
@@ -70,6 +72,12 @@ namespace ticl {
     ticlgeom::Tools rhtools_;
     edm::ESHandle<MagneticField> bfield_;
     edm::ESHandle<Propagator> propagator_;
+
+    // Kalman Filter muon ID
+    const bool apply_kf_id_;
+    const int kf_min_valid_hits_;  // min valid HGCAL hits of the KF track for a muon
+    edm::EDGetTokenT<std::vector<reco::Track>> kf_tracks_token_;
+    edm::EDGetTokenT<std::vector<int>> kf_seed_ids_token_;
   };
 
 }  // namespace ticl

@@ -200,6 +200,17 @@ ticlRecHitTile = ticlLayerTileProducer.clone(
 ticlRecHitTileTask = cms.Task(ticlRecHitTile)
 hgcal_ticl_kf.toModify(ticlIterationsTask, func=lambda x : x.add(ticlRecHitTileTask, ticlKalmanFilterStepTask))
 
+# Kalman Filter muon ID in the TICL muon interpretation: every global or tracker muon in
+# the HGCAL acceptance is a muon if its HGCAL Kalman Filter track has >= 40 valid hits.
+from Configuration.ProcessModifiers.ticl_kf_muon_id_cff import ticl_kf_muon_id
+(hgcal_ticl_kf & ticl_kf_muon_id).toModify(ticlCandidate,
+    muonInterpretationDescPSet = dict(apply_kf_id = True),
+    # a muon track rejected by the ID and with no trackster must still become a TICL
+    # (charged-hadron) candidate: the standard PF vetoes only the pfTICL tracks, and would
+    # otherwise rebuild it as a PF muon with PFMuonAlgo
+    rejectedMuonsAsChargedHadrons = True
+)
+
 ticlLayerTileHFNoseTask = cms.Task(ticlLayerTileHFNose)
 iterHFNoseTICLTask = cms.Task(
     ticlLayerTileHFNoseTask,

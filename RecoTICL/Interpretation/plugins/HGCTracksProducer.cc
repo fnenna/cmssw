@@ -60,7 +60,7 @@ private:
 DEFINE_FWK_MODULE(HGCTracksProducer);
 
 HGCTracksProducer::HGCTracksProducer(const edm::ParameterSet& ps)
-    : geometry_token_(esConsumes<CaloGeometry, CaloGeometryRecord, edm::Transition::BeginRun>()),
+    : geometry_token_(esConsumes<CaloGeometry, CaloGeometryRecord, edm::TransitionAction::BeginRun>()),
       itername_(ps.getParameter<std::string>("itername")),
       seeding_regions_token_(
         consumes<std::vector<TICLSeedingRegion>>(ps.getParameter<edm::InputTag>("seeding_regions"))

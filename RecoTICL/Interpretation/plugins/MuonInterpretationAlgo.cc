@@ -3,6 +3,8 @@
 #include "DataFormats/Math/interface/deltaR.h"
 #include "FWCore/ParameterSet/interface/ParameterSet.h"
 
+#include <algorithm>
+
 // v0 of the Muon-POG HGCAL muon interpretation. It captures the architecture (point the
 // track into HGCAL, collect the tracksters around the trajectory, require a MIP / not-
 // energetic signature, and consume the MIP tracksters) with a rule-based decision as a
@@ -18,7 +20,14 @@ MuonInterpretationAlgo::MuonInterpretationAlgo(const edm::ParameterSet &conf, ed
       delta_tk_ts_(conf.getParameter<double>("delta_tk_ts")),
       mip_energy_max_(conf.getParameter<double>("mip_energy_max")),
       onnx_model_path_(conf.getParameter<std::string>("onnx_model_path")),
-      hgcons_(nullptr) {}
+      hgcons_(nullptr),
+      apply_kf_id_(conf.getParameter<bool>("apply_kf_id")),
+      kf_min_valid_hits_(conf.getParameter<int>("kf_min_valid_hits")) {
+  if (apply_kf_id_) {
+    kf_tracks_token_ = iC.consumes<std::vector<reco::Track>>(conf.getParameter<edm::InputTag>("kf_tracks"));
+    kf_seed_ids_token_ = iC.consumes<std::vector<int>>(conf.getParameter<edm::InputTag>("kf_seeding_track_ids"));
+  }
+}
 
 MuonInterpretationAlgo::~MuonInterpretationAlgo() {}
 
@@ -52,6 +61,22 @@ void MuonInterpretationAlgo::makeCandidates(const Inputs &input,
   if (maskedTracksters.size() < tracksters.size())
     maskedTracksters.resize(tracksters.size(), false);
 
+  // Kalman Filter muon ID inputs: the index of the KF track seeded by each track (-1: none).
+  // HGCSeedingTrackIds gives the seeding track of each KF track; if a track seeded more than
+  // one KF track, the first one is kept.
+  const std::vector<reco::Track> *kfTracks = nullptr;
+  std::vector<int> kfOfTrack;
+  if (apply_kf_id_) {
+    kfTracks = &input.ev.get(kf_tracks_token_);
+    const auto &seedIds = input.ev.get(kf_seed_ids_token_);
+    kfOfTrack.assign(tracks.size(), -1);
+    for (size_t iKf = 0; iKf < std::min(seedIds.size(), kfTracks->size()); ++iKf) {
+      const int iSeed = seedIds[iKf];
+      if (iSeed >= 0 && static_cast<size_t>(iSeed) < tracks.size() && kfOfTrack[iSeed] < 0)
+        kfOfTrack[iSeed] = static_cast<int>(iKf);
+    }
+  }
+
   for (size_t iTrack = 0; iTrack < tracks.size(); ++iTrack) {
     if (!maskTracks[iTrack])
       continue;
@@ -79,10 +104,37 @@ void MuonInterpretationAlgo::makeCandidates(const Inputs &input,
       }
     }
 
-    if (!isMuonLike(nearbyEnergy, nearby.size())) {
+    const bool mipLike = isMuonLike(nearbyEnergy, nearby.size());
+
+    // Muon decision: the Kalman Filter muon ID (valid HGCAL hits of the KF track seeded by
+    // the track) when enabled, otherwise the rule-based MIP / not-energetic test.
+    bool isMuon = mipLike;
+    if (apply_kf_id_) {
+      // valid HGCAL hits of the KF track, from the rechits of its TrackExtra
+      // (-1: no KF track, or its rechits are not available)
+      int nValid = -1;
+      const int iKf = kfOfTrack[iTrack];
+      if (iKf >= 0) {
+        const reco::Track &kfTrack = (*kfTracks)[iKf];
+        if (kfTrack.extra().isAvailable() && kfTrack.extra()->recHitsOk()) {
+          nValid = 0;
+          for (auto it = kfTrack.recHitsBegin(); it != kfTrack.recHitsEnd(); ++it)
+            nValid += (*it)->isValid() ? 1 : 0;
+        }
+      }
+      isMuon = nValid >= kf_min_valid_hits_;
+    }
+
+    if (!isMuon) {
       // Trajectory points to a shower: this is not a muon. Flag it so the producer
       // routes it to the general interpretation instead of building a muon candidate.
       resultCandidate[iTrack] = kMuonRejected;
+      continue;
+    }
+    if (!mipLike) {
+      // Muon (KF ID) with an energetic deposit around it, e.g. in a jet: the tracksters
+      // are left to the general interpretation, track-only muon candidate.
+      resultCandidate[iTrack] = -1;
       continue;
     }
 
@@ -110,5 +162,10 @@ void MuonInterpretationAlgo::fillPSetDescription(edm::ParameterSetDescription &d
       ->setComment("Max summed raw energy [GeV] around the trajectory for a MIP-like (muon) signature.");
   desc.add<std::string>("onnx_model_path", "")
       ->setComment("ONNX muon-ID model; empty falls back to the rule-based MIP test.");
+  desc.add<bool>("apply_kf_id", false)
+      ->setComment("Muon ID with the HGCAL Kalman Filter track seeded by the track; false: the rule-based MIP test.");
+  desc.add<int>("kf_min_valid_hits", 40)->setComment("Min valid HGCAL hits of the Kalman Filter track for a muon.");
+  desc.add<edm::InputTag>("kf_tracks", edm::InputTag("ticlTrackstersKalmanFilter", "HGCALTracks"));
+  desc.add<edm::InputTag>("kf_seeding_track_ids", edm::InputTag("ticlTrackstersKalmanFilter", "HGCSeedingTrackIds"));
   TICLInterpretationAlgoBase::fillPSetDescription(desc);
 }

@@ -40,8 +40,6 @@ private:
   edm::EDGetTokenT<std::vector<reco::CaloCluster>> clusters_token_;
   edm::EDGetTokenT<std::vector<reco::CaloCluster>> clusters_HFNose_token_;
   edm::ESGetToken<TICLGeomHost, CaloGeometryRecord> ticlGeomToken_;
-  edm::ESGetToken<TICLGeomLookupHost, CaloGeometryRecord> ticlGeomLookupToken_;
-  edm::ESGetToken<TICLGeomLayersHost, CaloGeometryRecord> ticlGeomLayersToken_;
   ticlgeom::Tools rhtools_;
   edm::EDGetTokenT<HGCRecHitCollection> hgcalRecHitsEEToken_; 
   edm::EDGetTokenT<HGCRecHitCollection> hgcalRecHitsFHToken_;
@@ -57,7 +55,7 @@ private:
 };
 
 void TICLLayerTileProducer::beginRun(edm::Run const &, edm::EventSetup const &es) {
-  rhtools_.setGeometry(es.getData(ticlGeomToken_), es.getData(ticlGeomLookupToken_), es.getData(ticlGeomLayersToken_));
+  rhtools_.setGeometry(es.getData(ticlGeomToken_));
 }
 
 void TICLLayerTileProducer::produceLCTiles(edm::Event &evt,
@@ -130,11 +128,8 @@ void TICLLayerTileProducer::produceRecHitTiles(edm::Event &evt, TICLLayerTiles* 
 TICLLayerTileProducer::TICLLayerTileProducer(const edm::ParameterSet &ps)
     : detector_(ps.getParameter<std::string>("detector")), 
       isLC_(ps.getParameter<bool>("isLC")) {
-  ticlGeomToken_ = esConsumes<TICLGeomHost, CaloGeometryRecord, edm::Transition::BeginRun>(edm::ESInputTag("", ""));
-  ticlGeomLookupToken_ =
-      esConsumes<TICLGeomLookupHost, CaloGeometryRecord, edm::Transition::BeginRun>(edm::ESInputTag("", ""));
-  ticlGeomLayersToken_ =
-      esConsumes<TICLGeomLayersHost, CaloGeometryRecord, edm::Transition::BeginRun>(edm::ESInputTag("", ""));
+  ticlGeomToken_ = esConsumes<TICLGeomHost, CaloGeometryRecord, edm::TransitionAction::BeginRun>(
+      ps.getParameter<edm::ESInputTag>("ticlGeom"));
   hgcalRecHitsEEToken_ = consumes<HGCRecHitCollection>(ps.getParameter<edm::InputTag>("HGCEEInput"));
   hgcalRecHitsFHToken_ = consumes<HGCRecHitCollection>(ps.getParameter<edm::InputTag>("HGCFHInput"));
   hgcalRecHitsBHToken_ = consumes<HGCRecHitCollection>(ps.getParameter<edm::InputTag>("HGCBHInput"));  
@@ -186,6 +181,7 @@ void TICLLayerTileProducer::produce(edm::Event &evt, const edm::EventSetup &) {
 
 void TICLLayerTileProducer::fillDescriptions(edm::ConfigurationDescriptions &descriptions) {
   edm::ParameterSetDescription desc;
+  desc.add<edm::ESInputTag>("ticlGeom", edm::ESInputTag("", ""));
   desc.add<std::string>("detector", "HGCAL");
   desc.add<edm::InputTag>("layer_clusters", edm::InputTag("hgcalMergeLayerClusters"));
   desc.add<edm::InputTag>("layer_HFNose_clusters", edm::InputTag("hgcalLayerClustersHFNose"));
