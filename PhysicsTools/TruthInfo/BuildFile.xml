@@ -1,6 +1,9 @@
 <use name="FWCore/MessageLogger"/>
 <use name="FWCore/Utilities"/>
+<use name="DataFormats/CSCRecHit"/>
 <use name="DataFormats/CaloRecHit"/>
+<use name="DataFormats/DTRecHit"/>
+<use name="DataFormats/GEMRecHit"/>
 <use name="DataFormats/DetId"/>
 <use name="DataFormats/HGCalReco"/>
 <use name="DataFormats/Phase2TrackerCluster"/>

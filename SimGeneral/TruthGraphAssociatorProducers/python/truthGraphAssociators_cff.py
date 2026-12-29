@@ -93,6 +93,34 @@ truthBranchGsfTrackAssociators = cms.EDProducer(
     **_workingPointArgs,
 )
 
+# Muon segments, one associator per subdetector: GEM (GE0 only), CSC and DT,
+# matched like the tracks on shared cells of the Muon channel (GEM and CSC strip, DT wire).
+_muonSegmentArgs = dict(
+    targetsSrc=cms.InputTag("truthBranchTargets", "selectedRoots"),
+    assignableTargetsSrc=cms.InputTag("truthBranchTargets", "assignableRoots"),
+    denominatorDetectors=cms.vstring("Muon"),
+    **_truthSources,
+    **_workingPointArgs,
+)
+
+allGEMSegmentToTruthBranchAssociators = cms.EDProducer(
+    "AllGEMSegmentToTruthBranchAssociatorsProducer",
+    recoCollections=cms.VInputTag(cms.InputTag("gemSegments")),
+    **_muonSegmentArgs,
+)
+
+allCSCSegmentToTruthBranchAssociators = cms.EDProducer(
+    "AllCSCSegmentToTruthBranchAssociatorsProducer",
+    recoCollections=cms.VInputTag(cms.InputTag("cscSegments")),
+    **_muonSegmentArgs,
+)
+
+allDTSegmentToTruthBranchAssociators = cms.EDProducer(
+    "AllDTSegmentToTruthBranchAssociatorsProducer",
+    recoCollections=cms.VInputTag(cms.InputTag("dt4DSegments")),
+    **_muonSegmentArgs,
+)
+
 # Constituent-based: a vertex has no hits of its own, its truth is aggregated from the
 # tracks it is built from, which the track associator has already matched.
 allVertexToTruthBranchAssociators = cms.EDProducer(
@@ -233,6 +261,9 @@ truthGraphAssociatorsSequence = cms.Sequence(
     + truthBranchCandidateAssociators
     + truthBranchPFClusterEcalAssociators
     + truthBranchPFClusterHcalAssociators
+    + allGEMSegmentToTruthBranchAssociators
+    + allCSCSegmentToTruthBranchAssociators
+    + allDTSegmentToTruthBranchAssociators
     + allVertexToTruthBranchAssociators
     + allSecondaryVertexToTruthBranchAssociators
 )

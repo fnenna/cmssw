@@ -110,7 +110,8 @@ truthLogicalGraphHitIndexProducer = _truthLogicalGraphHitIndexProducer.clone(
         cms.InputTag("mix", "mergedEcalHits"),
         cms.InputTag("mix", "mergedHcalHits"),
     ),
-    muonSimHitCollections=cms.VInputTag(cms.InputTag("mix", "mergedMuonHits")),
+    # The muon truth is keyed by (DetId, cell) as the tracker one, from the digi sim links
+    # of the muon digitizers (DT, CSC, RPC, GEM: the defaults of the producer).
 )
 
 # Task so the producers run at DIGI on demand (triggered by the output keeps); added

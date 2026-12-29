@@ -58,6 +58,9 @@
 #include "PhysicsTools/TruthInfo/interface/TruthLevels.h"
 #include "SimDataFormats/TruthInfo/interface/Graph.h"
 #include "SimDataFormats/TruthInfo/interface/LogicalGraphHitIndex.h"
+#include "DataFormats/CSCRecHit/interface/CSCSegmentCollection.h"
+#include "DataFormats/DTRecHit/interface/DTRecSegment4DCollection.h"
+#include "DataFormats/GEMRecHit/interface/GEMSegmentCollection.h"
 
 // The producer template below is a member of this namespace rather than of the anonymous
 // one, and it holds a VertexResolution. A type with internal linkage cannot be the type of
@@ -218,6 +221,42 @@ namespace {
     static constexpr const char* cfiName = "truthBranchCandidateAssociators";
   };
 
+  template <>
+  struct TruthAssociationTraits<GEMSegment> {
+    static constexpr auto strategy = AssociationStrategy::HitBased;
+    using MapType = ticl::TICLAssociationMap<ticl::mapWithSharedEnergyAndScore>;
+    static constexpr truth::HitChannel channel = truth::HitChannel::Muon;
+    static constexpr auto metric = truth::BranchHitAssociator::Metric::SharedHits;
+    static constexpr const char* cfiName = "allGEMSegmentToTruthBranchAssociators";
+  };
+
+  template <>
+  struct TruthAssociationTraits<CSCSegment> : TruthAssociationTraits<GEMSegment> {
+    static constexpr const char* cfiName = "allCSCSegmentToTruthBranchAssociators";
+  };
+
+  template <>
+  struct TruthAssociationTraits<DTRecSegment4D> : TruthAssociationTraits<GEMSegment> {
+    static constexpr const char* cfiName = "allDTSegmentToTruthBranchAssociators";
+  };
+
+  template <typename RECO>
+  struct RecoCollection {
+    using type = std::vector<RECO>;
+  };
+  template <>
+  struct RecoCollection<GEMSegment> {
+    using type = GEMSegmentCollection;
+  };
+  template <>
+  struct RecoCollection<CSCSegment> {
+    using type = CSCSegmentCollection;
+  };
+  template <>
+  struct RecoCollection<DTRecSegment4D> {
+    using type = DTRecSegment4DCollection;
+  };
+
   [[nodiscard]] inline std::optional<uint32_t> countingVertex(
       truth::Graph const& graph,
       uint32_t particleId,
@@ -290,7 +329,7 @@ private:
   mutable std::once_flag moduleKeyedWarned_;
   mutable std::once_flag placeholderVertexWarned_;
 
-  std::vector<std::pair<std::string, edm::EDGetTokenT<std::vector<RECO>>>> recoTokens_;
+  std::vector<std::pair<std::string, edm::EDGetTokenT<typename RecoCollection<RECO>::type>>> recoTokens_;
   // One warning per collection per job when none of its hits is in the configured
   // denominator scope, because every shared-energy fraction is then zero, which reads
   // like a reconstruction that matches nothing. A barrel trackster collection under an
@@ -402,7 +441,7 @@ AllRecoToTruthBranchAssociatorsProducer<RECO>::AllRecoToTruthBranchAssociatorsPr
     if (!tag.instance().empty()) {
       key += "_" + tag.instance();
     }
-    recoTokens_.emplace_back(key, consumes<std::vector<RECO>>(tag));
+    recoTokens_.emplace_back(key, consumes<typename RecoCollection<RECO>::type>(tag));
 
     if constexpr (ConstituentBasedDomain<RECO>) {
       // One constituent map per working point, in the same order as workingPoints_.
@@ -666,12 +705,14 @@ void AllRecoToTruthBranchAssociatorsProducer<RECO>::produce(edm::StreamID,
     std::vector<std::vector<truth::RecoHit>> recoHitsPerObject;
     if constexpr (!ConstituentBasedDomain<RECO>) {
       recoHitsPerObject.resize(nReco);
-      for (unsigned int i = 0; i < nReco; ++i) {
+      unsigned int i = 0;
+      for (auto const& object : collection) {
         if constexpr (LayerClusterBackedRecoHits<RECO>) {
-          recoHitsPerObject[i] = truth::recoHits(collection[i], *layerClusters);
+          recoHitsPerObject[i] = truth::recoHits(object, *layerClusters);
         } else {
-          recoHitsPerObject[i] = truth::recoHits(collection[i]);
+          recoHitsPerObject[i] = truth::recoHits(object);
         }
+        ++i;
       }
       if constexpr (Traits::metric == truth::BranchHitAssociator::Metric::SharedEnergy) {
         uint32_t seen = 0;
@@ -1006,3 +1047,9 @@ using TruthBranchLayerClusterAssociatorsProducer = AllRecoToTruthBranchAssociato
 DEFINE_FWK_MODULE(TruthBranchLayerClusterAssociatorsProducer);
 using TruthBranchCandidateAssociatorsProducer = AllRecoToTruthBranchAssociatorsProducer<TICLCandidate>;
 DEFINE_FWK_MODULE(TruthBranchCandidateAssociatorsProducer);
+using AllGEMSegmentToTruthBranchAssociatorsProducer = AllRecoToTruthBranchAssociatorsProducer<GEMSegment>;
+DEFINE_FWK_MODULE(AllGEMSegmentToTruthBranchAssociatorsProducer);
+using AllCSCSegmentToTruthBranchAssociatorsProducer = AllRecoToTruthBranchAssociatorsProducer<CSCSegment>;
+DEFINE_FWK_MODULE(AllCSCSegmentToTruthBranchAssociatorsProducer);
+using AllDTSegmentToTruthBranchAssociatorsProducer = AllRecoToTruthBranchAssociatorsProducer<DTRecSegment4D>;
+DEFINE_FWK_MODULE(AllDTSegmentToTruthBranchAssociatorsProducer);

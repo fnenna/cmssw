@@ -21,7 +21,10 @@
 #include <algorithm>
 #include <vector>
 
+#include "DataFormats/CSCRecHit/interface/CSCSegment.h"
 #include "DataFormats/CaloRecHit/interface/CaloCluster.h"
+#include "DataFormats/DTRecHit/interface/DTRecSegment4D.h"
+#include "DataFormats/GEMRecHit/interface/GEMSegment.h"
 #include "DataFormats/Phase2TrackerCluster/interface/Phase2TrackerCluster1D.h"
 #include "DataFormats/HGCalReco/interface/TICLCandidate.h"
 #include "DataFormats/HGCalReco/interface/Trackster.h"
@@ -86,6 +89,56 @@ namespace truth {
                            hits.end(),
                            [](RecoHit const& a, RecoHit const& b) { return a.detId == b.detId && a.cell == b.cell; }),
                hits.end());
+    return hits;
+  }
+
+  // Muon segments -> their rechits (unit weight; muon shared-hit metric), one entry per
+  // (DetId, cell), ascending: (eta partition, strip) for GEM, (layer, strip) for CSC,
+  // (layer, wire) for DT.
+  inline void sortUniqueMuonCells(std::vector<RecoHit>& hits) {
+    std::sort(hits.begin(), hits.end(), [](RecoHit const& a, RecoHit const& b) {
+      return a.detId != b.detId ? a.detId < b.detId : a.cell < b.cell;
+    });
+    hits.erase(std::unique(hits.begin(),
+                           hits.end(),
+                           [](RecoHit const& a, RecoHit const& b) { return a.detId == b.detId && a.cell == b.cell; }),
+               hits.end());
+  }
+
+  // GEM segment (GE0): every strip of each cluster, widened by one strip on each side.
+  inline std::vector<RecoHit> recoHits(GEMSegment const& segment) {
+    std::vector<RecoHit> hits;
+    for (auto const& hit : segment.specificRecHits()) {
+      const int first = hit.firstClusterStrip();
+      for (int strip = std::max(first - 1, 0); strip <= first + hit.clusterSize(); ++strip)
+        hits.push_back(RecoHit{.detId = hit.geographicalId().rawId(), .cell = static_cast<uint32_t>(strip)});
+    }
+    sortUniqueMuonCells(hits);
+    return hits;
+  }
+
+  // CSC segment: every strip of each 2D hit.
+  inline std::vector<RecoHit> recoHits(CSCSegment const& segment) {
+    std::vector<RecoHit> hits;
+    for (auto const& hit : segment.specificRecHits())
+      for (unsigned int i = 0; i < hit.nStrips(); ++i)
+        hits.push_back(RecoHit{.detId = hit.cscDetId().rawId(), .cell = static_cast<uint32_t>(hit.channels(i))});
+    sortUniqueMuonCells(hits);
+    return hits;
+  }
+
+  // DT 4D segment: the wire of each 1D hit of its phi and z projections.
+  inline std::vector<RecoHit> recoHits(DTRecSegment4D const& segment) {
+    std::vector<RecoHit> hits;
+    for (DTRecSegment2D const* projection : {static_cast<DTRecSegment2D const*>(segment.phiSegment()),
+                                             static_cast<DTRecSegment2D const*>(segment.zSegment())}) {
+      if (projection == nullptr)
+        continue;
+      for (auto const& hit : projection->specificRecHits())
+        hits.push_back(
+            RecoHit{.detId = hit.wireId().layerId().rawId(), .cell = static_cast<uint32_t>(hit.wireId().wire())});
+    }
+    sortUniqueMuonCells(hits);
     return hits;
   }
 

@@ -1,5 +1,6 @@
 // Original author: Felice Pantaleo (CERN) <felice.pantaleo@cern.ch>
 
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -26,8 +27,11 @@
 #include "Geometry/HcalTowerAlgo/interface/HcalGeometry.h"
 #include "Geometry/Records/interface/CaloGeometryRecord.h"
 #include "SimDataFormats/CaloHit/interface/PCaloHit.h"
+#include "SimDataFormats/DigiSimLinks/interface/DTDigiSimLinkCollection.h"
+#include "SimDataFormats/GEMDigiSimLink/interface/GEMDigiSimLink.h"
+#include "SimDataFormats/RPCDigiSimLink/interface/RPCDigiSimLink.h"
 #include "SimDataFormats/TrackerDigiSimLink/interface/PixelDigiSimLink.h"
-#include "SimDataFormats/TrackingHit/interface/PSimHitContainer.h"
+#include "SimDataFormats/TrackerDigiSimLink/interface/StripDigiSimLink.h"
 #include "SimDataFormats/TrackingHit/interface/SimHitCategory.h"
 #include "SimDataFormats/CaloAnalysis/interface/MtdSimLayerCluster.h"
 #include "SimDataFormats/CaloAnalysis/interface/MtdSimLayerClusterFwd.h"
@@ -102,9 +106,9 @@ private:
 
   void fillTrackerCells(edm::Event& event, truth::LogicalGraphHitIndexBuilder& builder) const;
 
-  // Muon chambers (DT/CSC/RPC/GEM/ME0): PSimHits keyed by trackId, like the tracker
-  // channel (energy = energyLoss, no recHit link).
-  void fillMuonSimHits(edm::Event& event, truth::LogicalGraphHitIndexBuilder& builder) const;
+  // Muon chambers (DT/CSC/RPC/GEM): the digi sim links, keyed by (DetId, cell) like the
+  // tracker channel, the cell being the digi channel (DT wire, CSC/RPC/GEM strip).
+  void fillMuonCells(edm::Event& event, truth::LogicalGraphHitIndexBuilder& builder) const;
 
   // MTD (BTL/ETL): fill the MTD channel from the MtdSimLayerClusters of every
   // interaction, one hit per (sensor module, cell, category) with its earliest time.
@@ -126,8 +130,14 @@ private:
   std::vector<edm::EDGetTokenT<edm::DetSetVector<PixelDigiSimLink>>> digiSimLinkTokens_;
   // One warning per job per collection that is missing from the input.
   mutable std::vector<std::once_flag> digiSimLinkWarned_;
-  std::vector<edm::InputTag> muonSimHitTags_;
-  std::vector<edm::EDGetTokenT<edm::PSimHitContainer>> muonSimHitTokens_;
+  // Per-cell truth of the muon chambers, written by their digitizers. An empty InputTag
+  // skips a subdetector; one warning per job per collection that is missing.
+  edm::InputTag dtDigiSimLinkTag_, cscDigiSimLinkTag_, rpcDigiSimLinkTag_, gemDigiSimLinkTag_;
+  edm::EDGetTokenT<DTDigiSimLinkCollection> dtDigiSimLinkToken_;
+  edm::EDGetTokenT<edm::DetSetVector<StripDigiSimLink>> cscDigiSimLinkToken_;
+  edm::EDGetTokenT<edm::DetSetVector<RPCDigiSimLink>> rpcDigiSimLinkToken_;
+  edm::EDGetTokenT<edm::DetSetVector<GEMDigiSimLink>> gemDigiSimLinkToken_;
+  mutable std::array<std::once_flag, 4> muonDigiSimLinkWarned_;
 
   edm::EDGetTokenT<MtdSimLayerClusterCollection> mtdSimLayerClusterToken_;
   edm::ESGetToken<MTDTopology, MTDTopologyRcd> mtdTopologyToken_;
@@ -147,7 +157,10 @@ TruthLogicalGraphHitIndexProducer::TruthLogicalGraphHitIndexProducer(edm::Parame
       recHitMapToken_(consumes<hgcal::DetIdRecHitMap>(cfg.getParameter<edm::InputTag>("recHitMap"))),
       simHitTags_(cfg.getParameter<std::vector<edm::InputTag>>("simHitCollections")),
       digiSimLinkTags_(cfg.getParameter<std::vector<edm::InputTag>>("trackerDigiSimLinks")),
-      muonSimHitTags_(cfg.getParameter<std::vector<edm::InputTag>>("muonSimHitCollections")),
+      dtDigiSimLinkTag_(cfg.getParameter<edm::InputTag>("dtDigiSimLinks")),
+      cscDigiSimLinkTag_(cfg.getParameter<edm::InputTag>("cscDigiSimLinks")),
+      rpcDigiSimLinkTag_(cfg.getParameter<edm::InputTag>("rpcDigiSimLinks")),
+      gemDigiSimLinkTag_(cfg.getParameter<edm::InputTag>("gemDigiSimLinks")),
       geomToken_(esConsumes<CaloGeometry, CaloGeometryRecord>()),
       doHcalRelabelling_(cfg.getParameter<bool>("doHcalRelabelling")),
       sharedSubgraphStore_(cfg.getParameter<bool>("sharedSubgraphStore")) {
@@ -162,10 +175,14 @@ TruthLogicalGraphHitIndexProducer::TruthLogicalGraphHitIndexProducer(edm::Parame
   }
   digiSimLinkWarned_ = std::vector<std::once_flag>(digiSimLinkTags_.size());
 
-  muonSimHitTokens_.reserve(muonSimHitTags_.size());
-  for (auto const& tag : muonSimHitTags_) {
-    muonSimHitTokens_.push_back(consumes<edm::PSimHitContainer>(tag));
-  }
+  if (!dtDigiSimLinkTag_.label().empty())
+    dtDigiSimLinkToken_ = consumes<DTDigiSimLinkCollection>(dtDigiSimLinkTag_);
+  if (!cscDigiSimLinkTag_.label().empty())
+    cscDigiSimLinkToken_ = consumes<edm::DetSetVector<StripDigiSimLink>>(cscDigiSimLinkTag_);
+  if (!rpcDigiSimLinkTag_.label().empty())
+    rpcDigiSimLinkToken_ = consumes<edm::DetSetVector<RPCDigiSimLink>>(rpcDigiSimLinkTag_);
+  if (!gemDigiSimLinkTag_.label().empty())
+    gemDigiSimLinkToken_ = consumes<edm::DetSetVector<GEMDigiSimLink>>(gemDigiSimLinkTag_);
 
   mtdSimLayerClusterToken_ =
       consumes<MtdSimLayerClusterCollection>(cfg.getParameter<edm::InputTag>("mtdSimLayerClusters"));
@@ -215,13 +232,17 @@ void TruthLogicalGraphHitIndexProducer::fillDescriptions(edm::ConfigurationDescr
           "Digi sim links of the tracker, the inner one and the outer one. The tracker truth is keyed by "
           "(module, cell) and comes from these alone, which is what separates two particles crossing one module. "
           "A module no links product covers carries no tracker truth");
-  desc.add<std::vector<edm::InputTag>>("muonSimHitCollections",
-                                       {edm::InputTag("g4SimHits", "MuonDTHits"),
-                                        edm::InputTag("g4SimHits", "MuonCSCHits"),
-                                        edm::InputTag("g4SimHits", "MuonRPCHits"),
-                                        edm::InputTag("g4SimHits", "MuonGEMHits"),
-                                        edm::InputTag("g4SimHits", "MuonME0Hits")})
-      ->setComment("Muon-chamber PSimHit collections matched to particles via PSimHit::trackId()");
+  // The muon truth is keyed by (DetId, cell), like the tracker one: a muon DetId names a DT
+  // or CSC layer, or an RPC or GEM eta partition, and the cell is the digi channel the sim
+  // link carries, which is what separates two particles crossing one layer.
+  desc.add<edm::InputTag>("dtDigiSimLinks", edm::InputTag("simMuonDTDigis"))
+      ->setComment("DT digi sim links, keyed by (layer, wire). Empty: no DT truth");
+  desc.add<edm::InputTag>("cscDigiSimLinks", edm::InputTag("simMuonCSCDigis", "MuonCSCStripDigiSimLinks"))
+      ->setComment("CSC strip digi sim links, keyed by (layer, strip). Empty: no CSC truth");
+  desc.add<edm::InputTag>("rpcDigiSimLinks", edm::InputTag("simMuonRPCDigis", "RPCDigiSimLink"))
+      ->setComment("RPC digi sim links, keyed by (roll, strip). Empty: no RPC truth");
+  desc.add<edm::InputTag>("gemDigiSimLinks", edm::InputTag("simMuonGEMDigis", "GEM"))
+      ->setComment("GEM (GE0, GE1/1, GE2/1) digi sim links, keyed by (eta partition, strip). Empty: no GEM truth");
 
   desc.add<bool>("doHcalRelabelling", true)
       ->setComment(
@@ -269,8 +290,12 @@ void TruthLogicalGraphHitIndexProducer::produce(edm::StreamID, edm::Event& event
     builder.setCellKeyed(truth::HitChannel::Tracker, true);
     fillTrackerCells(event, builder);
   }
-  if (fillChannel_[static_cast<std::size_t>(truth::HitChannel::Muon)])
-    fillMuonSimHits(event, builder);
+  if (fillChannel_[static_cast<std::size_t>(truth::HitChannel::Muon)]) {
+    // The muon truth is keyed by (DetId, cell) and comes from the digi sim links alone,
+    // as the tracker one.
+    builder.setCellKeyed(truth::HitChannel::Muon, true);
+    fillMuonCells(event, builder);
+  }
   if (fillChannel_[static_cast<std::size_t>(truth::HitChannel::MTD)]) {
     builder.setCellKeyed(truth::HitChannel::MTD, true);
     fillMtdHits(event, setup, builder);
@@ -417,19 +442,84 @@ void TruthLogicalGraphHitIndexProducer::fillTrackerCells(edm::Event& event,
   }
 }
 
-void TruthLogicalGraphHitIndexProducer::fillMuonSimHits(edm::Event& event,
-                                                        truth::LogicalGraphHitIndexBuilder& builder) const {
-  for (uint32_t tokenIndex = 0; tokenIndex < muonSimHitTokens_.size(); ++tokenIndex) {
-    edm::Handle<edm::PSimHitContainer> hSimHits;
-    event.getByToken(muonSimHitTokens_[tokenIndex], hSimHits);
+void TruthLogicalGraphHitIndexProducer::fillMuonCells(edm::Event& event,
+                                                      truth::LogicalGraphHitIndexBuilder& builder) const {
+  auto warnMissing = [this](std::size_t index, edm::InputTag const& tag) {
+    std::call_once(muonDigiSimLinkWarned_[index], [&tag]() {
+      edm::LogWarning("TruthLogicalGraphHitIndexProducer")
+          << "Missing digi sim links " << tag.encode() << ". Their chambers carry no muon truth for this job.";
+    });
+  };
+  // The energy of a cell-keyed hit is informational: the muon metric counts cells. It
+  // must be positive or the builder drops the hit.
 
-    // Phase-2 D120 does not populate every muon subsystem; missing ones are skipped.
-    if (!hSimHits.isValid())
-      continue;
+  // DT: (layer, wire)
+  if (!dtDigiSimLinkToken_.isUninitialized()) {
+    auto const links = event.getHandle(dtDigiSimLinkToken_);
+    if (!links.isValid()) {
+      warnMissing(0, dtDigiSimLinkTag_);
+    } else {
+      for (auto layer = links->begin(); layer != links->end(); ++layer) {
+        const uint32_t detId = (*layer).first.rawId();
+        for (auto link = (*layer).second.first; link != (*layer).second.second; ++link)
+          builder.addHit(truth::HitChannel::Muon,
+                         link->eventId().rawId(),
+                         link->SimTrackId(),
+                         detId,
+                         1.f,
+                         static_cast<uint32_t>(link->wire()));
+      }
+    }
+  }
 
-    for (auto const& simHit : *hSimHits) {
-      builder.addHit(
-          truth::HitChannel::Muon, simHit.eventId().rawId(), simHit.trackId(), simHit.detUnitId(), simHit.energyLoss());
+  // CSC: (layer, strip)
+  if (!cscDigiSimLinkToken_.isUninitialized()) {
+    auto const links = event.getHandle(cscDigiSimLinkToken_);
+    if (!links.isValid()) {
+      warnMissing(1, cscDigiSimLinkTag_);
+    } else {
+      for (auto const& detSet : *links)
+        for (auto const& link : detSet)
+          builder.addHit(truth::HitChannel::Muon,
+                         link.eventId().rawId(),
+                         link.SimTrackId(),
+                         detSet.detId(),
+                         1.f,
+                         static_cast<uint32_t>(link.channel()));
+    }
+  }
+
+  // RPC: (roll, strip)
+  if (!rpcDigiSimLinkToken_.isUninitialized()) {
+    auto const links = event.getHandle(rpcDigiSimLinkToken_);
+    if (!links.isValid()) {
+      warnMissing(2, rpcDigiSimLinkTag_);
+    } else {
+      for (auto const& detSet : *links)
+        for (auto const& link : detSet)
+          builder.addHit(truth::HitChannel::Muon,
+                         link.getEventId().rawId(),
+                         link.getTrackId(),
+                         detSet.detId(),
+                         1.f,
+                         static_cast<uint32_t>(link.getStrip()));
+    }
+  }
+
+  // GEM (GE0, GE1/1, GE2/1): (eta partition, strip)
+  if (!gemDigiSimLinkToken_.isUninitialized()) {
+    auto const links = event.getHandle(gemDigiSimLinkToken_);
+    if (!links.isValid()) {
+      warnMissing(3, gemDigiSimLinkTag_);
+    } else {
+      for (auto const& detSet : *links)
+        for (auto const& link : detSet)
+          builder.addHit(truth::HitChannel::Muon,
+                         link.getEventId().rawId(),
+                         link.getTrackId(),
+                         detSet.detId(),
+                         1.f,
+                         static_cast<uint32_t>(link.getStrip()));
     }
   }
 }
